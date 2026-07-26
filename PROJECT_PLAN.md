@@ -1092,8 +1092,14 @@ WSLg 提供了可用的 `DISPLAY` 与 `WAYLAND_DISPLAY`，因此装上依赖后
   加了测试，不再只写在文档里。
 - ✅ 刷新编排 → `quota-providers::refresh`。网络在 `Fetcher` trait 后面，
   因此失败隔离、缓存回退、凭据缺失处理全部能用假 Fetcher 测试。
+- ✅ 诊断信息导出 → `quota-core::diagnostics`。泄漏在结构上不可能：
+  只消费类型化数据、不拼接自由文本，另有 scrub 兜底与按 10.2 禁止清单
+  扫描输出的测试。
+- ✅ 中英文文案目录 → `quota-core::i18n`。21 个键的两版文案，
+  测试双向守住完整性；散落在各 provider 的字面量键已收成常量。
 
 待 Windows 数据后再做：设置窗、系统栏图标与详情弹窗。
+仍待实现且与 UI 无关：单实例锁、日志落盘与轮转。
 
 目标：
 
