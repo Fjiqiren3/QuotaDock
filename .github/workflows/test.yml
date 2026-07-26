@@ -39,6 +39,33 @@ jobs:
           console.log('fixture 清单一致，共 ' + m.fixtures.length + ' 份');
           "
 
+  # 前端（PROJECT_PLAN.md §13 阶段 C）。
+  #
+  # 只跑类型检查与组件测试，**不构建 Tauri**——那需要 WebKitGTK 等系统依赖，
+  # 而这些测试针对的是渲染逻辑，与桌面外壳无关。
+  #
+  # 测的是 §4.4 的失败态规则：算不出百分比不显示 0%、重置时间缺失说明是
+  # 接口未提供、窗口未确认整条不显示。这些全落在 JSX 的条件分支上，
+  # 最容易在一次「顺手改改样式」里被改坏，且改坏后界面看起来完全正常。
+  ui:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - run: npm ci
+      - name: 类型检查
+        run: npm run typecheck
+      - name: 组件测试
+        run: npm test
+
   # 共享核心（PROJECT_PLAN.md §13 阶段 B）。
   #
   # 关键：这个 job 跑在**没有桌面会话**的 runner 上，没有 D-Bus、没有 keyring。
