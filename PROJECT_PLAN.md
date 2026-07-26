@@ -968,7 +968,7 @@ Linux 无可用 Secret Service 时（未安装 gnome-keyring / kwallet、keyring
 - ✅ **逐端写明紧凑摘要的呈现介质**（见 5.1.1 与草图第 1 节）：
   Windows 动态数字图标 + tooltip；macOS 菜单栏文字；Linux 图标 + tooltip。
 
-### 阶段 B：共享核心与失败优先测试
+### 阶段 B：共享核心与失败优先测试 —— ✅ 已完成（2026-07-26）
 
 目标：
 
@@ -993,7 +993,9 @@ Linux 无可用 Secret Service 时（未安装 gnome-keyring / kwallet、keyring
 - ✅ 缓存与迁移 → `quota-core::cache`。缓存结构里**没有任何可以放凭据的字段**，
   这是靠类型而不是靠约定；读出的快照状态一律是 `Stale`，调用方无法误当成
   新鲜数据。
-- ⬜ 真实平台后端（Credential Manager / Keychain / Secret Service）。
+- ✅ 真实平台后端 → `quota-secrets::platform`（Credential Manager / Keychain /
+  Secret Service），在默认关闭的 `platform` feature 后面。
+  **本机构建即失败**（WSL 缺 `libdbus-1-dev`），验证由三端 CI 承担，见 15 节。
 
 退出标准：
 
@@ -1007,7 +1009,7 @@ Linux 无可用 Secret Service 时（未安装 gnome-keyring / kwallet、keyring
   `quota-secrets` 的平台后端在 feature 后面，默认关闭，
   使核心测试可在无桌面会话的 CI 上跑。
 
-**剩余工作**：真实平台后端。完成后本阶段即可关闭，进入阶段 B.5 的内存测量。
+下一步：阶段 B.5 的资源测量检查点。
 
 设计要点全部记录在 [`docs/architecture/data-model.md`](docs/architecture/data-model.md)
 与 [`docs/architecture/provider-contracts.md`](docs/architecture/provider-contracts.md)，
@@ -1214,6 +1216,20 @@ WSL 用途：
 - 运行 Rust 核心测试。
 - 运行 Linux 开发构建。
 - 阶段 0 的接口实测（无 GUI 依赖）。
+
+**WSL 验证不了平台凭据存储。** 实测本机既无 `libdbus-1-dev`（构建期需要），
+也无运行中的 Secret Service 实现（gnome-keyring / kwallet）。因此
+`quota-secrets` 的 `platform` feature 在 WSL 上**构建即失败**，
+更谈不上运行验证。
+
+这不是缺陷而是环境边界，应对方式：
+
+- 平台后端放在默认关闭的 feature 后面，核心测试完全不受影响。
+- 三端 CI（`platform-secrets` job）是它唯一的验证渠道，
+  Linux runner 上先 `apt-get install libdbus-1-dev pkg-config`。
+- 往返测试在存储不可用时**自动跳过而非失败**——否则会把
+  「环境没装 keyring」误报成「代码有 bug」。
+- 真正的运行期验证留到阶段 C 的三端真机运行。
 
 环境搭建注意：本机通过 rustup 安装工具链的下载速度很慢（实测 rustc 组件
 约 1MB/30s，整体二十分钟以上），且中断后会留下**有 cargo 而无 rustc、

@@ -67,6 +67,35 @@ jobs:
       - name: 诊断程序能跑通全部 fixture
         run: cargo run -p quota-providers --example diag
 
+  # 平台凭据后端（PROJECT_PLAN.md §10.1）。
+  #
+  # 这个 job 存在的理由：开发机是 WSL，**装不了也跑不了 Secret Service**
+  # （无 libdbus-1-dev、无 gnome-keyring/kwallet），因此平台后端在本地
+  # 完全无法验证。三端 runner 是它唯一的验证渠道。
+  #
+  # 只做 build 不做 test：runner 上没有已解锁的凭据存储，
+  # 往返测试会自动跳过（见 platform.rs 的测试）。
+  platform-secrets:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: 安装 Secret Service 构建依赖
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+
+      - name: 构建平台后端
+        run: cargo build -p quota-secrets --features platform
+
+      - name: clippy
+        run: cargo clippy -p quota-secrets --features platform --all-targets -- -D warnings
+
   # 秘密扫描（PROJECT_PLAN.md §14.3）。
   secrets:
     runs-on: ubuntu-latest

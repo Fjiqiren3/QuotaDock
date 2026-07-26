@@ -26,6 +26,11 @@ use std::sync::{Arc, Mutex};
 use quota_core::{ProviderId, Site};
 use thiserror::Error;
 
+#[cfg(feature = "platform")]
+pub mod platform;
+#[cfg(feature = "platform")]
+pub use platform::PlatformStore;
+
 /// 凭据在存储中的定位。
 ///
 /// 站点进入 key 是因为同一厂商的两个站点凭据互不通用（§7.5），
