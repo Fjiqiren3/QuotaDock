@@ -39,6 +39,34 @@ jobs:
           console.log('fixture 清单一致，共 ' + m.fixtures.length + ' 份');
           "
 
+  # 共享核心（PROJECT_PLAN.md §13 阶段 B）。
+  #
+  # 关键：这个 job 跑在**没有桌面会话**的 runner 上，没有 D-Bus、没有 keyring。
+  # 它能通过，就证明了 §9.1 的分层要求成立——核心层不依赖 GUI 与平台能力。
+  # quota-secrets 的平台后端在 `platform` feature 后面，此处刻意不开启。
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+
+      - name: 格式
+        run: cargo fmt --all --check
+
+      - name: clippy
+        # 解析层禁止 unwrap/expect：缺字段必须冒泡成结构化错误而不是 panic。
+        # 这条纪律由 workspace lints 强制，此处让告警变成失败。
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: 测试
+        run: cargo test --workspace
+
+      - name: 诊断程序能跑通全部 fixture
+        run: cargo run -p quota-providers --example diag
+
   # 秘密扫描（PROJECT_PLAN.md §14.3）。
   secrets:
     runs-on: ubuntu-latest

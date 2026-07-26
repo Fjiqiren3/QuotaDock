@@ -1,0 +1,21 @@
+[package]
+name = "quota-secrets"
+description = "系统安全凭据存储的抽象。内存后端用于测试，平台后端用于真机。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+quota-core = { path = "../quota-core" }
+thiserror.workspace = true
+
+[features]
+# 平台后端默认关闭：核心测试要能在无桌面会话的 CI 上跑（§13 阶段 B 退出标准）。
+# 真机构建显式打开。
+default = []
+platform = []
+
+[lints]
+workspace = true

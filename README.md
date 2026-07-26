@@ -7,12 +7,30 @@
 
 ## 当前状态
 
-**阶段 0 已完成（2026-07-26）。下一步是阶段 A：需求与架构冻结。**
+**阶段 0 已完成（2026-07-26），阶段 B 共享核心开发中。**
 
-三家厂商的接口契约均已用真实凭据实测确认，产出 11 份实测 fixture 与 52 项契约测试。
-桌面应用尚未开始编码，技术路线（Rust + Tauri 2）仍是待批准的建议方案。
+三家厂商的接口契约均已用真实凭据实测确认。桌面外壳尚未开始，
+技术路线（Rust + Tauri 2）仍是待批准的建议方案。
 
 完整规划见 [PROJECT_PLAN.md](PROJECT_PLAN.md)，阶段 0 结论见其第 7 节。
+
+## 结构
+
+```text
+crates/
+  quota-core/        统一数据模型与错误分类。不依赖 GUI。
+  quota-providers/   三家厂商的响应分类与解析。不发起网络请求。
+  quota-secrets/     系统安全凭据存储抽象。平台后端在 feature 后面。
+docs/
+  architecture/      数据模型、厂商接口与错误语义清单
+  product/           三端界面草图
+  testing/           阶段 0 实测指南
+fixtures/            去敏后的接口响应样本 + provenance 清单
+tools/phase0-probe/  阶段 0 探测器与接口金丝雀（Node，零依赖）
+```
+
+`quota-providers` 的输入是**已经拿到的响应**而不是 URL，因此全部解析逻辑
+都能仅凭 fixture 测试——无需网络、无需凭据、无需桌面会话。
 
 ## 本地优先
 

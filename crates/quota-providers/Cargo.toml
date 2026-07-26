@@ -1,0 +1,18 @@
+[package]
+name = "quota-providers"
+description = "Kimi Code、DeepSeek、智谱 Coding Plan 的响应分类与解析。不发起网络请求。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+quota-core = { path = "../quota-core" }
+chrono.workspace = true
+rust_decimal.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

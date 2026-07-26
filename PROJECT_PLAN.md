@@ -30,6 +30,37 @@
 - 现有 TrafficMonitor 插件继续独立维护，不直接改造成跨平台应用。
 - 正式编码前先确认产品形态、技术路线和阶段边界。
 
+### 2.1 技术与范围决策（2026-07-26 确认）
+
+以下 11 项由第 18 节的建议转入，理由见该节。
+
+**技术路线**
+
+- 采用 **Rust + Tauri 2 + React/TypeScript**，附带 8.3 的两条硬约束
+  （空闲不常驻 WebView；阶段 B.5 的内存检查点具有否决权）。
+- 三家凭据均为**静态 API Key**，`quota-secrets` 不实现 token 刷新流程。
+  依据是阶段 0 实测，见 7.2。
+
+**开发顺序**
+
+- 先做无 GUI 核心（阶段 B），首个 GUI 平台为 **Windows**。
+
+**1.0 范围**
+
+- macOS 菜单栏固定显示**一个主厂商**，点击查看全部。不做轮播。
+- **Windows 任务栏贴靠额度条不进 1.0**，移入 1.0 后候选。
+- Linux 1.0 只承诺 **Ubuntu 24.04 GNOME 与 KDE Plasma**，Wayland/X11
+  各验证一次，其余标注为未验证。
+- **不做**从现有 TrafficMonitor 插件的自动凭据迁移；可提供一次性手动导入。
+- **不做自动更新**，1.0 只提供版本检查与下载页跳转。
+- 详情窗保持展示厂商图标与名称；发布前确认各厂商品牌资产使用条款。
+
+**发布**
+
+- Windows 首发格式 **NSIS**。
+- macOS 首发 **Universal** 构建。
+- 许可证 **Apache-2.0**。
+
 ## 3. 产品愿景
 
 QuotaDock 是一个常驻系统栏的小型工具，让用户无需打开网页或控制台，就能快速查看
@@ -911,7 +942,7 @@ Linux 无可用 Secret Service 时（未安装 gnome-keyring / kwallet、keyring
 - 智谱团队版 `Bigmodel-Organization` / `Bigmodel-Project` 路径：无团队账号，未验证。
   `empty-limits-cn.json` 为手工构造，形态已由实测的错误响应佐证。
 
-### 阶段 A：需求与架构冻结
+### 阶段 A：需求与架构冻结 —— ✅ 已完成（2026-07-26）
 
 目标：
 
@@ -931,13 +962,11 @@ Linux 无可用 Secret Service 时（未安装 gnome-keyring / kwallet、keyring
 
 - ✅ 没有会改变整体技术路线的未决问题。阶段 0 已消除凭据模型这个最大变数：
   三家统一为静态 Key，`quota-secrets` 无需刷新流程。
-- ⬜ 明确第一开发平台和平台优先级（建议见 18.2）。
-- ⬜ 明确 macOS 菜单栏摘要策略（建议见 18.3，草图已按该建议绘制）。
-- ⬜ 明确 Linux 首批支持矩阵（建议见 18.5）。
+- ✅ 第一开发平台：先做无 GUI 核心，首个 GUI 平台 Windows（2.1）。
+- ✅ macOS 菜单栏摘要策略：固定一个主厂商，不做轮播（2.1）。
+- ✅ Linux 首批支持矩阵：Ubuntu 24.04 GNOME + KDE Plasma（2.1）。
 - ✅ **逐端写明紧凑摘要的呈现介质**（见 5.1.1 与草图第 1 节）：
   Windows 动态数字图标 + tooltip；macOS 菜单栏文字；Linux 图标 + tooltip。
-
-剩余四项均为需你拍板的范围决策，不是待完成的工作。
 
 ### 阶段 B：共享核心与失败优先测试
 
@@ -948,21 +977,41 @@ Linux 无可用 Secret Service 时（未安装 gnome-keyring / kwallet、keyring
 
 交付物：
 
-- Rust workspace 的最小结构。
-- 阶段 0 产出的 fixture 全量接入。
-- 厂商适配器契约测试。
-- 刷新调度和缓存测试。
-- 命令行诊断程序。
-- **`quota-secrets` 的抽象、内存后端与至少一个真实平台后端**。
-  从原阶段 C 提前，因为凭据形态决定适配器签名与刷新逻辑。
+- ✅ Rust workspace 的最小结构：`quota-core` / `quota-providers` / `quota-secrets`。
+- ✅ 阶段 0 产出的 fixture 全量接入（测试直接读 `fixtures/`，不复制一份）。
+- ✅ 厂商适配器契约测试 → `crates/quota-providers/tests/contracts.rs`，
+  与 `tools/phase0-probe/providers.test.mjs` 逐条对应。两边测同一批 fixture，
+  任何一边的行为漂移都会立刻暴露。
+- ✅ 命令行诊断程序 → `cargo run -p quota-providers --example diag`。
+- ✅ `quota-secrets` 的抽象与内存后端。
+  从原阶段 C 提前，因为凭据形态决定适配器签名。
+  **阶段 0 已确认三家都是静态 Key，因此不需要刷新流程**——这是本阶段
+  最大的工作量削减。
+- ✅ 刷新调度 → `quota-core::schedule`。做成**纯决策函数**（输入时间+状态+策略，
+  输出决策），不绑异步运行时、不持有定时器，因此全部规则都能用普通单元测试
+  覆盖，不需要 sleep 或 mock 时钟。
+- ✅ 缓存与迁移 → `quota-core::cache`。缓存结构里**没有任何可以放凭据的字段**，
+  这是靠类型而不是靠约定；读出的快照状态一律是 `Stale`，调用方无法误当成
+  新鲜数据。
+- ⬜ 真实平台后端（Credential Manager / Keychain / Secret Service）。
 
 退出标准：
 
-- 所有 fixture 能得到预期数据或结构化错误。
-- 空 limits 响应被正确识别为配置不完整错误（见 7.3）。
-- 没有真实 API Key 进入仓库或测试日志。
-- 核心测试可在 WSL 和 CI 的 Ubuntu runner 运行。
-- GUI 尚未参与核心测试。
+- ✅ **所有 fixture 能得到预期数据或结构化错误。**
+  由 `cargo run -p quota-providers --example diag` 逐份验证，14 份全部通过。
+- ✅ 空 limits 响应被正确识别为配置不完整错误（见 7.3），有专门测试。
+- ✅ 没有真实 API Key 进入仓库或测试日志（`.gitleaks.toml` + CI 扫描）。
+- ✅ 核心测试可在 WSL 运行（56 项 Rust 测试 + 52 项 Node 测试全绿，
+  clippy 在 `-D warnings` 下零告警）。CI 配置就绪，待接入远端仓库后验证。
+- ✅ GUI 尚未参与核心测试：三个 crate 均不依赖 Tauri / React，
+  `quota-secrets` 的平台后端在 feature 后面，默认关闭，
+  使核心测试可在无桌面会话的 CI 上跑。
+
+**剩余工作**：真实平台后端。完成后本阶段即可关闭，进入阶段 B.5 的内存测量。
+
+设计要点全部记录在 [`docs/architecture/data-model.md`](docs/architecture/data-model.md)
+与 [`docs/architecture/provider-contracts.md`](docs/architecture/provider-contracts.md)，
+代码注释只标注「为什么」，不重复「是什么」。
 
 ### 阶段 B.5：资源测量检查点
 
@@ -1166,6 +1215,13 @@ WSL 用途：
 - 运行 Linux 开发构建。
 - 阶段 0 的接口实测（无 GUI 依赖）。
 
+环境搭建注意：本机通过 rustup 安装工具链的下载速度很慢（实测 rustc 组件
+约 1MB/30s，整体二十分钟以上），且中断后会留下**有 cargo 而无 rustc、
+manifest 缺失**的半损坏工具链，此时 `rustup component add` 也无法修复，
+只能删除 `~/.rustup/toolchains/` 下对应目录重装。
+若需要更快的路径，Ubuntu 24.04 的 `apt` 源里有 rustc 1.75，
+与本 workspace 的 `rust-version` 下限一致，可直接使用。
+
 WSL 不作为所有平台的最终构建机：
 
 - Windows 安装包优先在 Windows runner 或原生 Windows 环境构建。
@@ -1267,9 +1323,11 @@ Kimi Code 使用未公开接口，风险最高；智谱接口无版本承诺；D
 - fixture 必须使用人工构造或去敏数据。
 - 端点 host 固定为站点枚举，凭据不会被发往用户输入的任意地址。
 
-## 18. 待决问题与建议答复
+## 18. 决策记录
 
-> 以下为建议立场，需在阶段 A 确认后转入第 2 节「已确定事项」。
+> **全部 11 项已于 2026-07-26 确认，采纳建议立场。** 结论已转入第 2 节
+> 「已确定事项」。本节保留每项的**理由**——将来若要推翻某条决策，
+> 先看这里的理由是否仍然成立，而不是凭印象重议。
 
 **18.1 是否批准 Rust + Tauri 2 + React/TypeScript**
 建议批准，附带 8.3 的两条约束与阶段 B.5 的内存检查点。
