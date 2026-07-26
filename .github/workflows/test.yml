@@ -70,6 +70,12 @@ jobs:
       - name: 诊断程序能跑通全部 fixture
         run: cargo run -p quota-providers --example diag
 
+      # feature 组合会漏测：只用 --features http 测过的代码，可能在默认
+      # feature 下根本编译不过（例如 example 忘了声明 required-features）。
+      # 这里显式把两种组合都过一遍。
+      - name: http feature 下也要能编译与通过 clippy
+        run: cargo clippy -p quota-providers --features http --all-targets -- -D warnings
+
   # 平台凭据后端（PROJECT_PLAN.md §10.1）。
   #
   # 这个 job 存在的理由：开发机是 WSL，**装不了也跑不了 Secret Service**

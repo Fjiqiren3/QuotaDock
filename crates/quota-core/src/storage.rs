@@ -128,7 +128,7 @@ mod tests {
 
         let (back, state): (Config, _) = load_or_default(&p);
         assert_eq!(state, Loaded::Ok);
-        assert_eq!(back.providers[0].enabled, true);
+        assert!(back.providers[0].enabled);
     }
 
     #[test]

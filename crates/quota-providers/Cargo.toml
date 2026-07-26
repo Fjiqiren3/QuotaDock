@@ -43,3 +43,10 @@ workspace = true
 # 拉 TLS 依赖树。桌面应用显式打开。
 default = []
 http = ["dep:reqwest"]
+
+# live 例子要发真实请求，必须有 http feature。
+# 不声明 required-features 的话，默认的 `cargo build --workspace` 会试图
+# 编译它然后失败——CI 的 core job 正是跑默认 feature。
+[[example]]
+name = "live"
+required-features = ["http"]
