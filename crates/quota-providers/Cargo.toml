@@ -13,6 +13,33 @@ chrono.workspace = true
 rust_decimal.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# native-tls：用系统 TLS（Windows SChannel / macOS Security.framework），
+# 自动信任系统证书库，企业网络与部分代理工具开箱即用。决策见 §18.14。
+# 关掉默认 feature 是为了不把 rustls 也拉进来。
+reqwest = { version = "0.13.4", optional = true, default-features = false, features = [
+    "native-tls",
+    "blocking",     # Fetcher trait 是同步的，见 refresh.rs 里不引入 Tokio 的理由
+    "system-proxy", # §6.1 的系统代理探测，0.13 起白送
+    "http2",
+    "charset",
+] }
+thiserror.workspace = true
+
+# Linux 上从源码编译 OpenSSL，而不是要求装 libssl-dev。
+#
+# Linux 只是开发平台（§18.13 已把 Linux 桌面应用移出 1.0），为它多要一个
+# 系统依赖不划算；vendored 只需 perl/make/cc，代价是首次构建慢几分钟。
+# Windows 与 macOS 走各自的系统 TLS，不受这条影响——那才是真正的目标平台。
+[target.'cfg(target_os = "linux")'.dependencies]
+reqwest = { version = "0.13.4", optional = true, default-features = false, features = [
+    "native-tls-vendored",
+] }
 
 [lints]
 workspace = true
+
+[features]
+# 真实 HTTP 实现默认关闭：核心测试不需要它，CI 的 core job 也就不必
+# 拉 TLS 依赖树。桌面应用显式打开。
+default = []
+http = ["dep:reqwest"]

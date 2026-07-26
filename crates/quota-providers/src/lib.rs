@@ -24,6 +24,9 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "http")]
+pub mod http;
+
 pub mod deepseek;
 pub mod kimi;
 pub mod refresh;
