@@ -1,0 +1,36 @@
+# 仓库秘密扫描配置（PROJECT_PLAN.md §14.3）。
+#
+# 用法：gitleaks detect --config .gitleaks.toml --redact
+#
+# 白名单只有一条，且必须保持只有一条。任何新增豁免都要在评审中说明理由——
+# 秘密扫描的价值来自它不留后门。
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "quotadock-provider-keys"
+description = "三家厂商的 API Key 形态"
+regex = '''(?i)(sk-kimi-[a-z0-9_-]{16,}|sk-[a-z0-9]{24,})'''
+tags = ["key", "provider"]
+
+  [rules.allowlist]
+  description = """
+  脱敏器的测试用假凭据。
+
+  这些值必须匹配凭据形态正则，否则就测不到 sanitize.mjs 的检测规则——
+  「看起来像凭据」正是被测对象。它们全部形如 sk-...EXAMPLE，人眼可辨，
+  且从未对应任何真实账号。
+
+  豁免范围严格限定在这一个测试文件。产品代码、fixture、文档均不豁免。
+  """
+  paths = ['''^tools/phase0-probe/sanitize\.test\.mjs$''']
+
+[allowlist]
+description = "全局路径豁免"
+paths = [
+  # 探测器的本地产物，本就被 .gitignore 排除，此处双保险。
+  '''^tools/phase0-probe/raw/''',
+  '''^tools/phase0-probe/out/''',
+  '''\.env$''',
+]

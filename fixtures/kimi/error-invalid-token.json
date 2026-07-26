@@ -1,0 +1,15 @@
+{
+  "code": "unauthenticated",
+  "details": [
+    {
+      "type": "common.error.v1.ErrorDetail",
+      "value": "<redacted>",
+      "debug": {
+        "reason": "REASON_INVALID_AUTH_TOKEN",
+        "localizedMessage": {
+          "message": "REASON_INVALID_AUTH_TOKEN"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "usage": {
+    "limit": "1000",
+    "resetTime": "2026-01-15T08:00:00.100000Z"
+  },
+  "limits": [
+    {
+      "window": {
+        "duration": 300,
+        "timeUnit": "TIME_UNIT_MINUTE"
+      },
+      "detail": {
+        "limit": "1000"
+      }
+    }
+  ]
+}

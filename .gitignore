@@ -1,0 +1,37 @@
+# === 凭据防泄漏（最高优先级，勿删）=========================================
+# 任何可能含有 API Key / Token 的文件都不得进入版本库。
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+secrets/
+credentials/
+
+# 探测工具落盘的原始接口响应。原始响应可能含账号标识、邮箱、组织 ID。
+# 只有经过 sanitize 的 fixture 才允许提交到 fixtures/。
+raw/
+**/raw/
+*.raw.json
+
+# 探测报告可能含站点、账号层级等信息，默认不提交。
+tools/phase0-probe/out/
+
+# === 构建产物 ==============================================================
+node_modules/
+target/
+dist/
+build/
+*.tsbuildinfo
+
+# === 工具本地配置 ==========================================================
+# 本机的权限白名单等，因人而异，不进版本库。
+.claude/settings.local.json
+
+# === 编辑器与系统 ==========================================================
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
