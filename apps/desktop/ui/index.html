@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>QuotaDock</title>
+    <style>
+      /* 刻意用内联样式且不引入任何框架：本阶段测的是 WebView 本身的驻留
+         成本，加框架只会让数字分不清是 WebView 还是框架的开销。 */
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0; padding: 24px;
+        font: 14px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      h1 { margin: 0 0 4px; font-size: 16px; font-weight: 600; }
+      p  { margin: 0 0 16px; opacity: .65; font-size: 12px; }
+      ol { margin: 0; padding-left: 20px; }
+      li { margin-bottom: 6px; }
+      code {
+        font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+        font-size: 12px; opacity: .8;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>阶段 B.5 测量外壳</h1>
+    <p>非产品界面。它只用来验证关闭本窗口后 WebView 是否真被销毁。</p>
+    <ol>
+      <li>让本窗口保持打开，在 <code>measure.sh</code> 处按回车采样峰值。</li>
+      <li>用托盘菜单的「打开 / 关闭详情窗」<strong>关闭</strong>本窗口。</li>
+      <li>回到 <code>measure.sh</code> 按回车，静置 60 秒后出判定。</li>
+    </ol>
+  </body>
+</html>

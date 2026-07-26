@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "identifier": "app.quotadock.shell",
   "build": {
-    "frontendDist": "../dist"
+    "frontendDist": "../ui"
   },
   "app": {
     "windows": [],
