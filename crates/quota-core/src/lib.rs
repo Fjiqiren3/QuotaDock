@@ -13,12 +13,14 @@
 
 pub mod cache;
 pub mod config;
+pub mod diagnostics;
 pub mod error;
 pub mod model;
 pub mod schedule;
 
 pub use cache::Cache;
 pub use config::{Config, ProviderConfig};
+pub use diagnostics::Environment;
 pub use error::{ErrorCategory, ProviderError};
 pub use model::{
     Balance, BalanceItem, BalanceKind, Currency, ProviderId, ProviderSnapshot, Quota, QuotaUnit,
