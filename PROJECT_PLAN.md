@@ -1306,7 +1306,20 @@ WSL 用途：
 - 运行 Linux 开发构建。
 - 阶段 0 的接口实测（无 GUI 依赖）。
 
-**WSL 验证不了平台凭据存储。** 实测本机既无 `libdbus-1-dev`（构建期需要），
+**Windows 侧的构建与验证可以从 WSL 驱动。** WSL 的 interop 能直接执行
+Windows 程序，因此 `cargo` / `npm` / 测试 / 应用启动都可以在 WSL 里发起、
+在 Windows 上真实执行。这条比原先设想的宽——之前误以为「Windows 上的事
+必须手动做」，实际只有**交叉编译**做不到，驱动原生工具链完全可行。
+
+已借此验证的事项（都是 WSL 本地做不到的）：
+
+- 完整应用在 Windows 上构建并启动，空闲 RSS 10 MB（阈值 40）。
+- **Windows Credential Manager 后端的往返测试真实执行并通过**——
+  该测试在 WSL 上会自动跳过，此前只保证了「能编译」。
+- 抓到一条 Linux 绿而 Windows 红的用例（文件锁的强制/建议差异），
+  CI 的核心测试因此改为双平台矩阵。
+
+**WSL 验证不了 Linux 的平台凭据存储。** 实测本机既无 `libdbus-1-dev`（构建期需要），
 也无运行中的 Secret Service 实现（gnome-keyring / kwallet）。因此
 `quota-secrets` 的 `platform` feature 在 WSL 上**构建即失败**，
 更谈不上运行验证。
