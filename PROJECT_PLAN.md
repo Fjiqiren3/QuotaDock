@@ -922,18 +922,22 @@ Linux 无可用 Secret Service 时（未安装 gnome-keyring / kwallet、keyring
 
 交付物：
 
-- 本计划的批准版本。
-- 三个平台的低保真界面草图（个人项目可从简，不在此阶段过度投入）。
-- 统一数据模型说明。
-- 厂商接口和错误语义清单（以阶段 0 的实测结论为准）。
+- ⬜ 本计划的批准版本（需你确认 18 节各项）。
+- ✅ 三个平台的低保真界面草图 → [`docs/product/ui-sketches.md`](docs/product/ui-sketches.md)
+- ✅ 统一数据模型说明 → [`docs/architecture/data-model.md`](docs/architecture/data-model.md)
+- ✅ 厂商接口和错误语义清单 → [`docs/architecture/provider-contracts.md`](docs/architecture/provider-contracts.md)
 
 退出标准：
 
-- 没有会改变整体技术路线的未决问题。
-- 明确第一开发平台和平台优先级。
-- 明确 macOS 菜单栏摘要策略。
-- 明确 Linux 首批支持矩阵。
-- **逐端写明紧凑摘要的呈现介质**（见 5.1.1）。
+- ✅ 没有会改变整体技术路线的未决问题。阶段 0 已消除凭据模型这个最大变数：
+  三家统一为静态 Key，`quota-secrets` 无需刷新流程。
+- ⬜ 明确第一开发平台和平台优先级（建议见 18.2）。
+- ⬜ 明确 macOS 菜单栏摘要策略（建议见 18.3，草图已按该建议绘制）。
+- ⬜ 明确 Linux 首批支持矩阵（建议见 18.5）。
+- ✅ **逐端写明紧凑摘要的呈现介质**（见 5.1.1 与草图第 1 节）：
+  Windows 动态数字图标 + tooltip；macOS 菜单栏文字；Linux 图标 + tooltip。
+
+剩余四项均为需你拍板的范围决策，不是待完成的工作。
 
 ### 阶段 B：共享核心与失败优先测试
 
