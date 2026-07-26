@@ -53,7 +53,10 @@ node probe.mjs
 ```bash
 node --test tools/phase0-probe/sanitize.test.mjs    # 脱敏与凭据防泄漏
 node --test tools/phase0-probe/providers.test.mjs   # 错误分类器与窗口分析契约
+node tools/phase0-probe/canary.mjs                  # 接口金丝雀：fixture 是否仍匹配现实
 ```
+
+前两项不需要凭据。金丝雀需要凭据，无凭据时跳过而非失败。
 
 探测工具不会打印、不会落盘、不会提交任何凭据。原始响应写入被 `.gitignore`
 排除的 `raw/` 目录，只有脱敏后的 fixture 才会进入 `fixtures/`。

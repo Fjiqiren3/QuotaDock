@@ -1,0 +1,71 @@
+name: test
+
+on:
+  push:
+  pull_request:
+  # 金丝雀每天跑一次。接口漂移是以天计的风险，不需要每次提交都查。
+  schedule:
+    - cron: '0 1 * * *'
+  workflow_dispatch:
+
+jobs:
+  # 契约与脱敏测试。不需要任何凭据，因此对 fork 的 PR 也能跑。
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 脱敏与凭据防泄漏测试
+        run: node --test tools/phase0-probe/sanitize.test.mjs
+
+      - name: 接口契约测试
+        run: node --test tools/phase0-probe/providers.test.mjs
+
+      - name: fixture 清单与磁盘内容一致
+        run: |
+          node -e "
+          const fs = require('fs');
+          const m = JSON.parse(fs.readFileSync('fixtures/MANIFEST.json', 'utf8'));
+          const listed = new Set(m.fixtures.map(f => f.path));
+          const stale = m.fixtures.filter(f => !fs.existsSync(f.path));
+          const onDisk = require('child_process')
+            .execSync('find fixtures -type f ! -name MANIFEST.json').toString().trim().split('\n');
+          const missing = onDisk.filter(p => !listed.has(p));
+          if (stale.length) { console.error('清单中的条目在磁盘上不存在:', stale.map(f => f.path)); process.exit(1); }
+          if (missing.length) { console.error('磁盘上的 fixture 未登记在清单中:', missing); process.exit(1); }
+          console.log('fixture 清单一致，共 ' + m.fixtures.length + ' 份');
+          "
+
+  # 秘密扫描（PROJECT_PLAN.md §14.3）。
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITLEAKS_CONFIG: .gitleaks.toml
+
+  # 金丝雀（PROJECT_PLAN.md §14.2）：用真实凭据校验 fixture 是否仍匹配现实。
+  #
+  # 刻意不在 push/PR 上跑——那会把凭据暴露给每个 PR，且平白增加对厂商接口的
+  # 请求量。定时运行即可：接口漂移是以天计的风险，不是以次提交计的。
+  canary:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 接口金丝雀
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
+          KIMI_CODE_API_KEY: ${{ secrets.KIMI_CODE_API_KEY }}
+        # 未配置 secrets 时会跳过全部厂商并以 0 退出，不会让 CI 假绿或假红。
+        run: node tools/phase0-probe/canary.mjs
