@@ -89,20 +89,70 @@ pub fn refresh_one<F: Fetcher, S: SecretSource>(
     }
 }
 
-/// 刷新全部已启用的厂商。
+/// 刷新全部已启用的厂商，**并发发起**。
 ///
-/// 顺序与配置中的顺序一致，便于调用方直接按序渲染。
-/// 未启用的厂商不产生快照——它们在界面上根本不出现。
-pub fn refresh_enabled<F: Fetcher, S: SecretSource>(
+/// §11 要求「多个厂商可以并发查询」。串行会让手动刷新的等待时间叠加成
+/// 三家之和，而用户此时正盯着界面。
+///
+/// 用 [`std::thread::scope`] 而不是异步运行时：本 crate 不该为了并发就
+/// 背上 Tokio 依赖，那会传染给所有依赖它的地方，也会让 `Fetcher` 的实现者
+/// 被迫异步。三个并发请求用作用域线程足够了。
+///
+/// **返回顺序与配置顺序一致**，与并发完成的先后无关——调用方直接按序渲染，
+/// 界面不该因为哪家先返回而跳来跳去。
+pub fn refresh_enabled<F, S>(
     config: &Config,
     fetcher: &F,
     secrets: &S,
     cache: Option<&Cache>,
-) -> Vec<ProviderSnapshot> {
-    config
-        .enabled()
-        .map(|c| refresh_one(config, c.id, fetcher, secrets, cache))
-        .collect()
+) -> Vec<ProviderSnapshot>
+where
+    F: Fetcher + Sync,
+    S: SecretSource + Sync,
+{
+    let targets: Vec<ProviderId> = config.enabled().map(|c| c.id).collect();
+    if targets.len() <= 1 {
+        // 只有一家时开线程纯属浪费。
+        return targets
+            .into_iter()
+            .map(|id| refresh_one(config, id, fetcher, secrets, cache))
+            .collect();
+    }
+
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = targets
+            .iter()
+            .map(|&id| scope.spawn(move || refresh_one(config, id, fetcher, secrets, cache)))
+            .collect();
+
+        handles
+            .into_iter()
+            .zip(&targets)
+            .map(|(h, &id)| {
+                // 某家的线程 panic 不该拖垮整批刷新——§11 的失败隔离要求
+                // 一直贯彻到这一层。
+                h.join().unwrap_or_else(|_| {
+                    failed(
+                        id,
+                        config
+                            .get(id)
+                            .map_or(quota_core::Site::default(), |c| c.site),
+                        panicked(id),
+                    )
+                })
+            })
+            .collect()
+    })
+}
+
+fn panicked(provider: ProviderId) -> ProviderError {
+    ProviderError::new(
+        ErrorCategory::UnexpectedResponse {
+            detail: "刷新线程异常终止".into(),
+        },
+        keys::ERROR_UNEXPECTED_RESPONSE,
+        format!("{}.thread_panic", provider.as_key()),
+    )
 }
 
 fn not_configured(provider: ProviderId) -> ProviderError {
@@ -360,6 +410,87 @@ mod tests {
             None,
         );
         assert!(matches!(snap.status, SnapshotStatus::Failed(_)));
+    }
+
+    #[test]
+    fn 三家并发发起而不是串行等待() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        /// 记录同时在途的峰值。
+        ///
+        /// 刻意不用 `Barrier`：串行实现会卡在 `wait()` 上**挂起**而不是失败，
+        /// 而挂起的测试比失败的测试难排查得多。这里用一小段停留制造重叠窗口，
+        /// 串行时峰值必然是 1，并发时是 3。
+        struct SlowFetcher {
+            concurrent_peak: AtomicUsize,
+            in_flight: AtomicUsize,
+        }
+
+        impl Fetcher for SlowFetcher {
+            fn get(&self, _spec: &request::RequestSpec) -> RawResponse {
+                let now = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                self.concurrent_peak.fetch_max(now, Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(80));
+                self.in_flight.fetch_sub(1, Ordering::SeqCst);
+                // 三家都解析失败没关系，本测试只关心并发度。
+                RawResponse::new(200, "{}")
+            }
+        }
+
+        let config = config_with(&[
+            ProviderId::DeepSeek,
+            ProviderId::KimiCode,
+            ProviderId::Zhipu,
+        ]);
+        let fetcher = SlowFetcher {
+            concurrent_peak: AtomicUsize::new(0),
+            in_flight: AtomicUsize::new(0),
+        };
+        let secrets = FakeSecrets(vec![
+            ProviderId::DeepSeek,
+            ProviderId::KimiCode,
+            ProviderId::Zhipu,
+        ]);
+
+        let snaps = refresh_enabled(&config, &fetcher, &secrets, None);
+        assert_eq!(snaps.len(), 3);
+        assert_eq!(
+            fetcher.concurrent_peak.load(Ordering::SeqCst),
+            3,
+            "三家必须同时在途；串行实现的峰值会是 1"
+        );
+    }
+
+    #[test]
+    fn 并发不改变返回顺序() {
+        // 界面不该因为哪家先返回而跳来跳去。
+        let mut config = config_with(&[
+            ProviderId::DeepSeek,
+            ProviderId::KimiCode,
+            ProviderId::Zhipu,
+        ]);
+        config.move_provider(ProviderId::Zhipu, 0);
+        let expected: Vec<_> = config.enabled().map(|c| c.id).collect();
+
+        let fetcher = FakeFetcher(BTreeMap::from([
+            ("deepseek", (200, fixture("deepseek/success.json"))),
+            ("kimi", (200, fixture("kimi/success.json"))),
+            ("bigmodel", (200, fixture("zhipu/success-cn.json"))),
+        ]));
+        let secrets = FakeSecrets(vec![
+            ProviderId::DeepSeek,
+            ProviderId::KimiCode,
+            ProviderId::Zhipu,
+        ]);
+
+        for _ in 0..20 {
+            let snaps = refresh_enabled(&config, &fetcher, &secrets, None);
+            assert_eq!(
+                snaps.iter().map(|s| s.provider_id).collect::<Vec<_>>(),
+                expected,
+                "返回顺序必须与配置一致，与完成先后无关"
+            );
+        }
     }
 
     #[test]
