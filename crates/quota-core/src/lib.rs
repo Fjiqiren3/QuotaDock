@@ -17,6 +17,7 @@ pub mod diagnostics;
 pub mod error;
 pub mod i18n;
 pub mod instance;
+pub mod log;
 pub mod model;
 pub mod schedule;
 
@@ -26,6 +27,7 @@ pub use diagnostics::Environment;
 pub use error::{ErrorCategory, ProviderError};
 pub use i18n::keys;
 pub use instance::{acquire as acquire_instance_lock, InstanceLock, LockError};
+pub use log::{LogEvent, LogWriter};
 pub use model::{
     Balance, BalanceItem, BalanceKind, Currency, ProviderId, ProviderSnapshot, Quota, QuotaUnit,
     Site, SnapshotStatus, Window,
