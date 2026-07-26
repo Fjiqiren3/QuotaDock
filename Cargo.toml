@@ -5,6 +5,15 @@ members = [
     "crates/quota-providers",
     "crates/quota-secrets",
 ]
+# 桌面外壳刻意**不进主 workspace**。
+#
+# 它需要 WebKitGTK / GTK 等系统依赖，而核心 crate 一个都不需要。放进来会让
+# `cargo build --workspace` 在没装这些依赖的机器上直接失败——包括本项目的
+# 开发机（WSL）与「核心测试可在无桌面会话的 CI 上跑」这条退出标准（§13 阶段 B）。
+#
+# 分开之后：核心层的构建与测试永远不受 GUI 依赖影响，这正是 §9.1 的分层
+# 要求在构建系统上的体现。
+exclude = ["apps/desktop/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

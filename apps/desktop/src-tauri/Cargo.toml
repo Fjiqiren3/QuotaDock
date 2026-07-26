@@ -1,0 +1,21 @@
+[package]
+name = "quotadock-shell"
+description = "阶段 B.5 的最小 Tauri 外壳，用于验证 WebView 的空闲驻留成本。非产品代码。"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.77"
+license = "Apache-2.0"
+publish = false
+
+# 刻意不继承根 workspace：本 crate 需要 WebKitGTK / GTK 等系统依赖，
+# 而核心 crate 一个都不需要。理由见根 Cargo.toml 的 exclude 注释。
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+
+[[bin]]
+name = "quotadock-shell"
+path = "src/main.rs"

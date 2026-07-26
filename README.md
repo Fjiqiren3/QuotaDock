@@ -17,20 +17,35 @@
 ## 结构
 
 ```text
-crates/
-  quota-core/        统一数据模型与错误分类。不依赖 GUI。
-  quota-providers/   三家厂商的响应分类与解析。不发起网络请求。
-  quota-secrets/     系统安全凭据存储抽象。平台后端在 feature 后面。
+crates/                统一 workspace，无一依赖 GUI
+  quota-core/          数据模型、错误分类、刷新调度、缓存
+  quota-providers/     三家厂商的响应分类与解析。不发起网络请求。
+  quota-secrets/       凭据存储抽象。平台后端在 feature 后面，默认关闭。
+apps/desktop/          Tauri 外壳，**刻意排除在主 workspace 之外**
 docs/
-  architecture/      数据模型、厂商接口与错误语义清单
-  product/           三端界面草图
-  testing/           阶段 0 实测指南
-fixtures/            去敏后的接口响应样本 + provenance 清单
-tools/phase0-probe/  阶段 0 探测器与接口金丝雀（Node，零依赖）
+  architecture/        数据模型、厂商接口与错误语义清单
+  product/             三端界面草图
+  testing/             阶段 0 实测指南
+fixtures/              去敏后的接口响应样本 + provenance 清单
+tools/phase0-probe/    阶段 0 探测器与接口金丝雀（Node，零依赖）
+tools/memcheck/        阶段 B.5 的资源测量脚本
 ```
 
-`quota-providers` 的输入是**已经拿到的响应**而不是 URL，因此全部解析逻辑
-都能仅凭 fixture 测试——无需网络、无需凭据、无需桌面会话。
+两条贯穿始终的分层：
+
+- **`quota-providers` 的输入是已经拿到的响应而不是 URL**，因此全部解析逻辑
+  都能仅凭 fixture 测试——无需网络、无需凭据、无需桌面会话。
+- **桌面外壳不在主 workspace 里**，它需要 WebKitGTK / GTK 等系统依赖而核心
+  crate 一个都不需要。于是 `cargo test --workspace` 在任何机器上都能跑，
+  包括没有图形环境的 CI。
+
+```bash
+cargo test --workspace        # 56 项，无需任何系统依赖
+cargo run -p quota-providers --example diag   # 逐份验证 fixture
+```
+
+构建桌面外壳需要额外的系统依赖，见
+[PROJECT_PLAN.md §15](PROJECT_PLAN.md)。
 
 ## 本地优先
 
