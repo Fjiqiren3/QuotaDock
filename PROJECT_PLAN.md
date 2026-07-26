@@ -1104,13 +1104,12 @@ WSLg 提供了可用的 `DISPLAY` 与 `WAYLAND_DISPLAY`，因此装上依赖后
 本机可以真实运行并测量，不必等真机。Windows / macOS 的数据仍需在对应
 系统上采集。
 
-### 阶段 C：通用桌面壳 —— 🟡 进行中（仅 UI 无关部分）
+### 阶段 C：通用桌面壳 —— ✅ Windows 侧已完成（2026-07-27）
 
-> 阻塞已解除：Windows 实测 27 MB 通过，Tauri + WebView 路线确认（18.12），
-> Linux 移出 1.0（18.13）。本阶段现在可以做完整的 UI，目标平台为
-> **Windows 与 macOS 两端**。
+> 目标平台为 **Windows 与 macOS 两端**（Linux 已移出 1.0，见 18.13）。
+> Windows 侧全部完成并在真机验证；macOS 待有真机时补验，见下。
 
-已完成（均不依赖 GUI，全部有测试）：
+已完成：
 
 - ✅ 配置层 → `quota-core::config`。厂商启用/排序/主厂商/站点、刷新间隔、
   主题、语言、代理、开机启动、schema 迁移。
@@ -1123,6 +1122,23 @@ WSLg 提供了可用的 `DISPLAY` 与 `WAYLAND_DISPLAY`，因此装上依赖后
   扫描输出的测试。
 - ✅ 中英文文案目录 → `quota-core::i18n`。21 个键的两版文案，
   测试双向守住完整性；散落在各 provider 的字面量键已收成常量。
+- ✅ 单实例锁、日志落盘与轮转、配置与缓存的原子写。
+- ✅ 真实 HTTP 客户端 → `quota-providers::http`（native-tls，见 18.14）。
+- ✅ 应用状态与命令层 → `apps/desktop/src-tauri`。凭据只进不出，
+  保存时立即验证（18.15）。
+- ✅ 详情窗与设置窗 → Vite + React 19 + TS。8 项组件测试守住 §4.4 的
+  失败态规则，并已逐条验证测试真能抓到回归。
+- ✅ 托盘摘要 → `quota-core::summary`（规则，10 项测试）
+  + `apps/desktop/src-tauri/tray.rs`（像素）。Windows 动态渲染数字图标
+  + tooltip，macOS 菜单栏文字。
+
+**Windows 真机验证**（经 WSL interop 驱动）：完整应用构建、启动、托盘常驻，
+空闲 RSS 10 MB（阈值 40），配置与日志落到 AppData 的标准位置，
+Credential Manager 后端的往返测试真实执行通过。
+
+**macOS 待补验**：代码路径已就位（菜单栏文字走 `set_title`，
+Keychain 后端在同一个 `platform` feature 下），但**没有真机跑过**。
+发布前必须补——否则就是把 Linux 那个教训在 macOS 上再犯一遍。
 
 与 UI 无关的部分已全部完成（含单实例锁与日志轮转）。
 

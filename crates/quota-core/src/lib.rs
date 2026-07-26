@@ -21,6 +21,7 @@ pub mod log;
 pub mod model;
 pub mod schedule;
 pub mod storage;
+pub mod summary;
 
 pub use cache::Cache;
 pub use config::{Config, ProviderConfig};
@@ -35,3 +36,4 @@ pub use model::{
 };
 pub use schedule::{Conditions, Decision, RefreshPolicy, RefreshState, SkipReason, Trigger};
 pub use storage::{load_or_default, save, Loaded, StorageError};
+pub use summary::{summarize, Summary, SummaryState};

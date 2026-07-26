@@ -19,12 +19,14 @@
 
 mod commands;
 mod state;
+mod tray;
 
 use std::time::Duration;
 
-use quota_core::{schedule, LockError};
+use quota_core::{schedule, summary, LockError};
 use quota_secrets::{MemoryStore, PlatformStore, SecretStore};
 use tauri::{
+    image::Image,
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
     AppHandle, Manager, Runtime, WebviewUrl, WebviewWindowBuilder,
@@ -72,6 +74,8 @@ fn main() {
 
             app.manage(AppState::load(paths, secret_store()));
             build_tray(app.handle())?;
+            // 启动时先按「尚未刷新」画一次，避免托盘先显示默认图标再跳变。
+            update_tray(app.handle());
             spawn_refresh_loop(app.handle().clone());
             Ok(())
         })
@@ -137,6 +141,7 @@ fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                 // 刷新会发网络请求，不能在 UI 线程做。
                 std::thread::spawn(move || {
                     let _ = handle.state::<AppState>().refresh();
+                    update_tray(&handle);
                 });
             }
             "quit" => app.exit(0),
@@ -144,6 +149,34 @@ fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         })
         .build(app)?;
     Ok(())
+}
+
+/// 按最新快照更新托盘图标与提示。
+///
+/// 图标是**动态渲染**的：Windows 通知区域只能放图标，没有文字位（§5.1.1），
+/// 所以数字必须画进位图里。macOS 菜单栏支持文字，额外设置标题。
+fn update_tray<R: Runtime>(app: &AppHandle<R>) {
+    let Some(tray) = app.tray_by_id("main") else {
+        return;
+    };
+    let state = app.state::<AppState>();
+    let summary = summary::summarize(&state.snapshots(), state.config().primary);
+
+    let icon = Image::new_owned(tray::render(&summary), tray::ICON_SIZE, tray::ICON_SIZE);
+    let _ = tray.set_icon(Some(icon));
+
+    // tooltip 才是 Windows 上真正的「紧凑摘要」：图标只放得下一两个字符，
+    // 全貌在这里（§5.1.1）。
+    let tooltip = if summary.tooltip_lines.is_empty() {
+        "QuotaDock —— 尚未配置".to_owned()
+    } else {
+        format!("QuotaDock\n{}", summary.tooltip_lines.join("\n"))
+    };
+    let _ = tray.set_tooltip(Some(&tooltip));
+
+    // 仅 macOS 生效：另外两端调用它不会有任何效果，也不会报错。
+    #[cfg(target_os = "macos")]
+    let _ = tray.set_title(Some(&summary.menubar_text()));
 }
 
 /// 打开或关闭一个窗口。
@@ -232,6 +265,7 @@ fn spawn_refresh_loop<R: Runtime>(app: AppHandle<R>) {
                         // 状态——问题不在厂商侧，下一轮还会重试。
                     }
                 }
+                update_tray(&app);
             }
 
             // 醒来频率固定，是否真的刷新由 decide 决定。
