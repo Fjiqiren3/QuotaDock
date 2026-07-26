@@ -30,6 +30,7 @@ pub mod refresh;
 pub mod request;
 pub mod zhipu;
 
+use quota_core::keys;
 use quota_core::{ProviderError, ProviderSnapshot};
 
 /// 一次 HTTP 响应的原始素材。
@@ -86,7 +87,7 @@ pub(crate) fn transport_issue(raw: &RawResponse) -> Option<ProviderError> {
     raw.transport_error.as_ref().map(|e| {
         ProviderError::new(
             quota_core::ErrorCategory::Network,
-            "error.network",
+            keys::ERROR_NETWORK,
             "transport",
         )
         .with_param("detail", e.clone())

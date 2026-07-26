@@ -18,6 +18,7 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use quota_core::keys;
 use quota_core::{
     ErrorCategory, ProviderError, ProviderId, ProviderSnapshot, Quota, QuotaUnit, Site,
     SnapshotStatus, Window,
@@ -45,7 +46,7 @@ impl Provider for KimiCode {
                 ErrorCategory::UnexpectedResponse {
                     detail: "响应体不是合法 JSON".into(),
                 },
-                "error.unexpected_response",
+                keys::ERROR_UNEXPECTED_RESPONSE,
                 "kimi.body_not_json",
             )
         })?;
@@ -87,7 +88,7 @@ impl Provider for KimiCode {
                 ErrorCategory::UnexpectedResponse {
                     detail: "既无 usage 也无可解析的 limits".into(),
                 },
-                "error.unexpected_response",
+                keys::ERROR_UNEXPECTED_RESPONSE,
                 "kimi.no_quota",
             ));
         }
@@ -120,7 +121,11 @@ pub fn classify(raw: &RawResponse) -> Result<(), ProviderError> {
     }
 
     let status = raw.status.ok_or_else(|| {
-        ProviderError::new(ErrorCategory::Network, "error.network", "kimi.no_status")
+        ProviderError::new(
+            ErrorCategory::Network,
+            keys::ERROR_NETWORK,
+            "kimi.no_status",
+        )
     })?;
 
     match status {
@@ -149,26 +154,26 @@ pub fn classify(raw: &RawResponse) -> Result<(), ProviderError> {
             };
             Err(ProviderError::new(
                 ErrorCategory::InvalidCredential,
-                "error.invalid_credential",
+                keys::ERROR_INVALID_CREDENTIAL,
                 format!("kimi.{status}.{shape}"),
             )
             .with_param("detail", detail))
         }
         429 => Err(ProviderError::new(
             ErrorCategory::RateLimited { retry_after: None },
-            "error.rate_limited",
+            keys::ERROR_RATE_LIMITED,
             "kimi.429",
         )),
         s if s >= 500 => Err(ProviderError::new(
             ErrorCategory::ProviderUnavailable,
-            "error.provider_unavailable",
+            keys::ERROR_PROVIDER_UNAVAILABLE,
             format!("kimi.{s}"),
         )),
         s if !(200..300).contains(&s) => Err(ProviderError::new(
             ErrorCategory::UnexpectedResponse {
                 detail: format!("HTTP {s}"),
             },
-            "error.unexpected_response",
+            keys::ERROR_UNEXPECTED_RESPONSE,
             format!("kimi.{s}"),
         )),
         _ => Ok(()),

@@ -14,6 +14,7 @@
 //! 产出一个 [`ProviderSnapshot`]，失败体现为 `status: Failed`，
 //! **而不是让整批刷新返回 Err**。
 
+use quota_core::keys;
 use quota_core::{
     Cache, Config, ErrorCategory, ProviderError, ProviderId, ProviderSnapshot, SnapshotStatus,
 };
@@ -107,7 +108,7 @@ pub fn refresh_enabled<F: Fetcher, S: SecretSource>(
 fn not_configured(provider: ProviderId) -> ProviderError {
     ProviderError::new(
         ErrorCategory::NotConfigured,
-        "error.not_configured",
+        keys::ERROR_NOT_CONFIGURED,
         format!("{}.no_credential", provider.as_key()),
     )
 }

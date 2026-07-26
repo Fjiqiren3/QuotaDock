@@ -6,6 +6,7 @@
 use std::str::FromStr;
 
 use chrono::Utc;
+use quota_core::keys;
 use quota_core::{
     Balance, BalanceItem, BalanceKind, Currency, ErrorCategory, ProviderError, ProviderId,
     ProviderSnapshot, Site, SnapshotStatus,
@@ -29,7 +30,7 @@ impl Provider for DeepSeek {
                 ErrorCategory::UnexpectedResponse {
                     detail: "响应体不是合法 JSON".into(),
                 },
-                "error.unexpected_response",
+                keys::ERROR_UNEXPECTED_RESPONSE,
                 "deepseek.body_not_json",
             )
         })?;
@@ -42,7 +43,7 @@ impl Provider for DeepSeek {
                     ErrorCategory::UnexpectedResponse {
                         detail: "缺少 balance_infos 数组".into(),
                     },
-                    "error.unexpected_response",
+                    keys::ERROR_UNEXPECTED_RESPONSE,
                     "deepseek.missing_balance_infos",
                 )
             })?;
@@ -61,7 +62,7 @@ impl Provider for DeepSeek {
                 ErrorCategory::UnexpectedResponse {
                     detail: "balance_infos 中没有可解析的条目".into(),
                 },
-                "error.unexpected_response",
+                keys::ERROR_UNEXPECTED_RESPONSE,
                 "deepseek.no_parsable_balance",
             ));
         }
@@ -93,7 +94,7 @@ pub fn classify(raw: &RawResponse) -> Result<(), ProviderError> {
     let status = raw.status.ok_or_else(|| {
         ProviderError::new(
             ErrorCategory::Network,
-            "error.network",
+            keys::ERROR_NETWORK,
             "deepseek.no_status",
         )
     })?;
@@ -113,26 +114,26 @@ pub fn classify(raw: &RawResponse) -> Result<(), ProviderError> {
             };
             Err(ProviderError::new(
                 ErrorCategory::InvalidCredential,
-                "error.invalid_credential",
+                keys::ERROR_INVALID_CREDENTIAL,
                 format!("deepseek.{status}.{channel}"),
             )
             .with_param("detail", detail))
         }
         429 => Err(ProviderError::new(
             ErrorCategory::RateLimited { retry_after: None },
-            "error.rate_limited",
+            keys::ERROR_RATE_LIMITED,
             "deepseek.429",
         )),
         s if s >= 500 => Err(ProviderError::new(
             ErrorCategory::ProviderUnavailable,
-            "error.provider_unavailable",
+            keys::ERROR_PROVIDER_UNAVAILABLE,
             format!("deepseek.{s}"),
         )),
         s if !(200..300).contains(&s) => Err(ProviderError::new(
             ErrorCategory::UnexpectedResponse {
                 detail: format!("HTTP {s}"),
             },
-            "error.unexpected_response",
+            keys::ERROR_UNEXPECTED_RESPONSE,
             format!("deepseek.{s}"),
         )),
         _ => Ok(()),

@@ -18,6 +18,7 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use quota_core::keys;
 use quota_core::{
     ErrorCategory, ProviderError, ProviderId, ProviderSnapshot, Quota, Site, SnapshotStatus, Window,
 };
@@ -82,7 +83,7 @@ impl Provider for Zhipu {
                     ErrorCategory::UnexpectedResponse {
                         detail: "缺少 limits 数组".into(),
                     },
-                    "error.unexpected_response",
+                    keys::ERROR_UNEXPECTED_RESPONSE,
                     "zhipu.missing_limits",
                 )
             })?;
@@ -103,7 +104,7 @@ impl Provider for Zhipu {
                 ErrorCategory::UnexpectedResponse {
                     detail: "limits 中没有可识别的 TOKENS_LIMIT 条目".into(),
                 },
-                "error.unexpected_response",
+                keys::ERROR_UNEXPECTED_RESPONSE,
                 "zhipu.no_token_limits",
             ));
         }
@@ -135,7 +136,7 @@ pub fn classify(raw: &RawResponse) -> Result<serde_json::Value, ProviderError> {
             ErrorCategory::UnexpectedResponse {
                 detail: "响应体不是合法 JSON".into(),
             },
-            "error.unexpected_response",
+            keys::ERROR_UNEXPECTED_RESPONSE,
             "zhipu.body_not_json",
         )
     })?;
@@ -148,7 +149,7 @@ pub fn classify(raw: &RawResponse) -> Result<serde_json::Value, ProviderError> {
         Some(401) => {
             return Err(ProviderError::new(
                 ErrorCategory::InvalidCredential,
-                "error.invalid_credential",
+                keys::ERROR_INVALID_CREDENTIAL,
                 "zhipu.code401",
             )
             .with_param("provider_msg", msg_of(&json)))
@@ -156,7 +157,7 @@ pub fn classify(raw: &RawResponse) -> Result<serde_json::Value, ProviderError> {
         Some(1001) => {
             return Err(ProviderError::new(
                 ErrorCategory::NotConfigured,
-                "error.not_configured",
+                keys::ERROR_NOT_CONFIGURED,
                 "zhipu.code1001",
             )
             .with_param("provider_msg", msg_of(&json)))
@@ -167,7 +168,7 @@ pub fn classify(raw: &RawResponse) -> Result<serde_json::Value, ProviderError> {
                 ErrorCategory::UnexpectedResponse {
                     detail: format!("未知的 body.code: {other:?}"),
                 },
-                "error.unexpected_response",
+                keys::ERROR_UNEXPECTED_RESPONSE,
                 format!("zhipu.code{}", other.unwrap_or(-1)),
             )
             .with_param("provider_msg", msg_of(&json)))
@@ -185,7 +186,7 @@ pub fn classify(raw: &RawResponse) -> Result<serde_json::Value, ProviderError> {
     {
         return Err(ProviderError::new(
             ErrorCategory::IncompleteConfig,
-            "error.incomplete_config",
+            keys::ERROR_INCOMPLETE_CONFIG,
             "zhipu.empty_limits",
         ));
     }

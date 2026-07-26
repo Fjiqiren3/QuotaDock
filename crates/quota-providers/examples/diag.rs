@@ -130,7 +130,7 @@ fn dispatch(rel: &str, body: &str) -> (u16, Result<ProviderSnapshot, quota_core:
                 quota_core::ErrorCategory::UnexpectedResponse {
                     detail: "未知厂商目录".into(),
                 },
-                "error.unexpected_response",
+                quota_core::keys::ERROR_UNEXPECTED_RESPONSE,
                 "diag.unknown_provider",
             )),
         )
