@@ -26,6 +26,8 @@
 
 pub mod deepseek;
 pub mod kimi;
+pub mod refresh;
+pub mod request;
 pub mod zhipu;
 
 use quota_core::{ProviderError, ProviderSnapshot};
