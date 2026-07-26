@@ -14,10 +14,12 @@
 [phase-b5-results.md](docs/testing/phase-b5-results.md) 与 PROJECT_PLAN.md §18.13。
 移出的是发布，不是开发——开发机与 CI 的核心测试仍在 Linux 上。
 
-三家厂商的接口契约均已用真实凭据实测确认。桌面外壳尚未开始，
-技术路线（Rust + Tauri 2）仍是待批准的建议方案。
+三家厂商的接口契约均已用真实凭据实测确认（阶段 0）。技术路线
+Rust + Tauri 2 + React/TS 已批准（§18.1）并通过阶段 B.5 的内存检查点验证。
+共享核心已完成，桌面界面开发中。
 
-完整规划见 [PROJECT_PLAN.md](PROJECT_PLAN.md)，阶段 0 结论见其第 7 节。
+完整规划见 [PROJECT_PLAN.md](PROJECT_PLAN.md)，阶段 0 结论见其第 7 节，
+决策记录见第 18 节。
 
 ## 结构
 
