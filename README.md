@@ -2,12 +2,17 @@
 
 > 把 AI 额度放在系统栏里。
 
-跨平台（Windows / macOS / Linux）的 AI 服务额度与余额助手。常驻系统栏，
+常驻系统栏的 AI 服务额度与余额助手。1.0 目标平台为 **Windows 与 macOS**，
 不打开网页或控制台就能查看多个 AI 服务的套餐额度、账户余额和重置时间。
 
 ## 当前状态
 
-**阶段 0 已完成（2026-07-26），阶段 B 共享核心开发中。**
+**阶段 0 / A / B / B.5 已完成（2026-07-26），阶段 C 桌面壳开发中。**
+
+1.0 **不发布 Linux 桌面应用**：阶段 B.5 实测 WebKitGTK 关窗后仍驻留 221 MB
+（Windows/WebView2 仅 27 MB），详见
+[phase-b5-results.md](docs/testing/phase-b5-results.md) 与 PROJECT_PLAN.md §18.13。
+移出的是发布，不是开发——开发机与 CI 的核心测试仍在 Linux 上。
 
 三家厂商的接口契约均已用真实凭据实测确认。桌面外壳尚未开始，
 技术路线（Rust + Tauri 2）仍是待批准的建议方案。

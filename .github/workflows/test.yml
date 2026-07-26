@@ -44,6 +44,9 @@ jobs:
   # 关键：这个 job 跑在**没有桌面会话**的 runner 上，没有 D-Bus、没有 keyring。
   # 它能通过，就证明了 §9.1 的分层要求成立——核心层不依赖 GUI 与平台能力。
   # quota-secrets 的平台后端在 `platform` feature 后面，此处刻意不开启。
+  #
+  # 注意：Linux **桌面应用**已移出 1.0（§18.13），但这个 job 与那条决策无关，
+  # 它测的是核心层。开发机就是 WSL，这里跑的正是每天在跑的东西。
   core:
     runs-on: ubuntu-latest
     steps:
@@ -72,6 +75,11 @@ jobs:
   # 这个 job 存在的理由：开发机是 WSL，**装不了也跑不了 Secret Service**
   # （无 libdbus-1-dev、无 gnome-keyring/kwallet），因此平台后端在本地
   # 完全无法验证。三端 runner 是它唯一的验证渠道。
+  #
+  # 矩阵里保留 ubuntu **尽管 Linux 桌面应用已移出 1.0**（§18.13）：
+  # 18.13 写了明确的回归条件，届时 Secret Service 后端要能直接用。
+  # 让它在 CI 里保持可编译，代价是一个 job，收益是不用在回归时重写。
+  # 请勿以「Linux 不在 1.0 范围」为由删掉这一行。
   #
   # 只做 build 不做 test：runner 上没有已解锁的凭据存储，
   # 往返测试会自动跳过（见 platform.rs 的测试）。
