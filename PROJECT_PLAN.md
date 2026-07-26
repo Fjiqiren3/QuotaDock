@@ -1302,8 +1302,10 @@ WSL 用途：
 约 1MB/30s，整体二十分钟以上），且中断后会留下**有 cargo 而无 rustc、
 manifest 缺失**的半损坏工具链，此时 `rustup component add` 也无法修复，
 只能删除 `~/.rustup/toolchains/` 下对应目录重装。
-若需要更快的路径，Ubuntu 24.04 的 `apt` 源里有 rustc 1.75，
-与本 workspace 的 `rust-version` 下限一致，可直接使用。
+最低 Rust 版本为 **1.89**，因为单实例锁用了标准库的 `File::try_lock`。
+这条是有意的取舍：抬高 MSRV 换掉一个第三方文件锁 crate（连带三个传递依赖），
+对一个处理凭据的应用，少一份供应链风险比省事更重要。
+副作用是 Ubuntu 24.04 的 `apt` 源（rustc 1.75）不再够用，只能走 rustup。
 
 WSL 不作为所有平台的最终构建机：
 
