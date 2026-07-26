@@ -28,68 +28,81 @@ fi
 readonly IDLE_LIMIT_MB=60
 readonly PEAK_LIMIT_MB=250
 
+# 进程树里的**进程** PID，逐层递归。
+#
+# 刻意不用 `pstree -p`：它的输出里含线程 ID，而每个线程的
+# /proc/TID/status 报的是整个进程的 RSS——按线程累加会把同一份内存
+# 重复计数几十倍，测出几十 GB 的荒谬数字。`ps --ppid` 只列进程。
+descendants() {
+    local root=$1 kid
+    echo "$root"
+    for kid in $(ps -o pid= --ppid "$root" 2>/dev/null); do
+        descendants "$kid"
+    done
+}
+
 # 进程树的 RSS 总和（MB），含全部子进程。
 tree_rss_mb() {
-    local root=$1 total=0 pid
-    for pid in $(pstree -p "$root" 2>/dev/null | grep -oE '\([0-9]+\)' | tr -d '()'); do
-        local rss
+    local total=0 pid rss
+    for pid in $(descendants "$1"); do
         rss=$(awk '/^VmRSS:/{print $2}' "/proc/$pid/status" 2>/dev/null)
         [[ -n "${rss:-}" ]] && total=$((total + rss))
     done
     echo $((total / 1024))
 }
 
-# 列出进程树里的成员，用于确认 WebKit 子进程是否还在。
-tree_members() {
-    local root=$1 pid
-    for pid in $(pstree -p "$root" 2>/dev/null | grep -oE '\([0-9]+\)' | tr -d '()'); do
-        local name
-        name=$(tr -d '\0' <"/proc/$pid/comm" 2>/dev/null)
-        [[ -n "${name:-}" ]] && echo "      $pid  $name"
-    done
-}
-
+# 采样。
+#
+# 可读输出走 **stderr**，只有数值走 stdout——否则 `$(sample ...)` 会把
+# 进程列表一并吞掉，人就看不到 WebKitWebProcess 到底还在不在，
+# 而那恰恰是本次测量要回答的问题。
 sample() {
-    local root=$1 label=$2
+    local root=$1 label=$2 pid rss name
     local mb
     mb=$(tree_rss_mb "$root")
-    printf '  %-24s %5s MB\n' "$label" "$mb"
-    tree_members "$root"
+    printf '  %-24s %6s MB\n' "$label" "$mb" >&2
+    for pid in $(descendants "$root"); do
+        rss=$(awk '/^VmRSS:/{print $2}' "/proc/$pid/status" 2>/dev/null)
+        name=$(tr -d '\0' <"/proc/$pid/comm" 2>/dev/null)
+        [[ -n "${name:-}" ]] && printf '      %-7s %-28s %6s MB\n' \
+            "$pid" "$name" "$(( ${rss:-0} / 1024 ))" >&2
+    done
     echo "$mb"
-}
-
-command -v pstree >/dev/null || {
-    echo "缺少 pstree（apt install psmisc）" >&2
-    exit 2
 }
 
 echo "阶段 B.5 资源测量"
 echo "被测：$BIN"
 echo
 
-"$BIN" &
+# 用 FIFO 驱动被测程序的 stdin，全程无人值守。
+# 靠人点托盘无法保证时序可控可重复，而测量恰恰要求这一点。
+FIFO=$(mktemp -u)
+mkfifo "$FIFO"
+exec 3<>"$FIFO"
+rm -f "$FIFO"
+
+"$BIN" <&3 &
 APP=$!
-trap 'kill "$APP" 2>/dev/null' EXIT
+trap 'echo quit >&3 2>/dev/null; sleep 1; kill "$APP" 2>/dev/null' EXIT
 
 echo "等待启动稳定（15 秒）…"
 sleep 15
 echo "阶段 1 —— 启动后，窗口未打开"
-IDLE_BEFORE=$(sample "$APP" "空闲 RSS" | tail -1)
+IDLE_BEFORE=$(sample "$APP" "空闲 RSS")
 echo
 
-echo ">>> 请点击托盘图标打开详情窗，然后按回车"
-read -r
-sleep 5
+echo "打开详情窗…"
+echo toggle >&3
+sleep 8
 echo "阶段 2 —— 窗口打开中"
-PEAK=$(sample "$APP" "峰值 RSS" | tail -1)
+PEAK=$(sample "$APP" "峰值 RSS")
 echo
 
-echo ">>> 请关闭窗口，然后按回车"
-read -r
-echo "静置 60 秒，等待资源回收…"
+echo "关闭详情窗，静置 60 秒等待资源回收…"
+echo toggle >&3
 sleep 60
 echo "阶段 3 —— 窗口关闭后"
-IDLE_AFTER=$(sample "$APP" "空闲 RSS" | tail -1)
+IDLE_AFTER=$(sample "$APP" "空闲 RSS")
 echo
 
 echo "════════════════════════════════════════"

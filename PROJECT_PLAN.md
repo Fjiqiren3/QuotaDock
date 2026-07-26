@@ -1030,7 +1030,7 @@ Linux 无可用 Secret Service 时（未安装 gnome-keyring / kwallet、keyring
 与 [`docs/architecture/provider-contracts.md`](docs/architecture/provider-contracts.md)，
 代码注释只标注「为什么」，不重复「是什么」。
 
-### 阶段 B.5：资源测量检查点
+### 阶段 B.5：资源测量检查点 —— 🟡 Linux 已测，判定待 Windows 数据
 
 目标：
 
@@ -1043,10 +1043,21 @@ Linux 无可用 Secret Service 时（未安装 gnome-keyring / kwallet、keyring
 
 退出标准：
 
-- 空闲常驻内存在 8.3 的阈值内，特别是 Linux/WebKitGTK。
-- 关闭窗口后 WebView 确实被销毁——**这一条靠进程级观测证实**，
-  不能只看应用自报，见下。
-- 超出阈值时，在进入阶段 C 之前完成 UI 方案调整决策。
+- ❌ 空闲常驻内存在 8.3 的阈值内。**Linux 实测 221 MB，超出 60 MB 阈值 3.7 倍。**
+- 🟡 关闭窗口后 WebView 确实被销毁——**部分满足**：内容进程
+  （`WebKitWebProcess`，236 MB）确实销毁，但网络进程（47 MB）常驻、
+  主进程多出的 122 MB 不归还。
+- ✅ 超出阈值时完成 UI 方案调整决策 → 见 18.12：不改路线，
+  Linux 的否决记为「有条件」，待 Windows 数据后复议。
+
+完整数据与适用边界见
+[`docs/testing/phase-b5-results.md`](docs/testing/phase-b5-results.md)。
+**这些数字只代表 Linux/WebKitGTK，不能外推到另外两端。**
+
+对 8.2 论据的影响：选择 Tauri 的理由之一是「系统 WebView 常驻体积低于捆绑
+Chromium」，就 Linux 的稳态空闲而言 221 MB 已进入 Electron 托盘应用的区间，
+这条论据**在 Linux 上不再成立**。其余理由（Rust 核心三端共享、托盘/自启/
+打包/更新生态、安装体积）不受影响。
 
 测量方法：
 
@@ -1416,6 +1427,36 @@ Kimi Code 使用未公开接口，风险最高；智谱接口无版本承诺；D
 **18.10 许可证**
 建议 Apache-2.0（含专利授权条款，Rust 生态惯例）。
 若希望阻止闭源二次分发可选 GPL-3.0，但对工具类项目收益有限。
+
+**18.12 阶段 B.5 否决条件在 Linux 上触发后如何处置**（2026-07-26 新增）
+
+实测结果见 [`docs/testing/phase-b5-results.md`](docs/testing/phase-b5-results.md)。
+Linux/WebKitGTK 关窗后稳态 221 MB，超出 60 MB 阈值 3.7 倍，且是**固定开销
+不是泄漏**（四周期完全持平）。`WebKitWebProcess` 确实被销毁，但
+`WebKitNetworkProcess`（47 MB）常驻、主进程多出的 122 MB 不归还。
+
+**结论：不改技术路线，Linux 的否决记为「有条件」，待 Windows 数据后复议。**
+
+理由：
+
+1. **只有一端数据，且失败的这端不是首个开发平台。** 按 18.2，首个 GUI 平台
+   是 Windows，用的是 WebView2——进程模型与内存归还行为和 WebKitGTK 完全不同。
+   拿最后才做的那一端去否决整体 UI 架构，方向是反的。
+2. §8.3 的否决规则是**按三端测量设计**的，用单端数据执行它属于过度解读。
+3. 若 Windows 也超标，「三端全部改原生绘制」才是有据可依的结论；
+   现在就改，则可能为一个 Windows 上并不存在的问题付出全部代价。
+
+**后续动作：**
+
+- 阶段 C 的 Windows 外壳落地后**立即**用同一套 `measure.sh` 复测，
+  再按三端数据执行 8.3 的判定。
+- 在此之前，阶段 C 只做与「详情窗怎么画」无关的部分（配置、迁移、
+  厂商启用与排序、i18n 骨架），避免把工作量押在可能被推翻的绘制方案上。
+- 若 Windows 通过而 Linux 不通过，优先考虑**Linux 局部降级**
+  （详情窗改原生绘制，Windows/macOS 保持 WebView），而不是三端统一降级——
+  §4.2 本来就写了「平台一致，呈现不强求相同」。
+
+**这条决策的推翻条件很明确**：Windows 实测空闲 RSS 超过 40 MB 阈值。
 
 **18.11 厂商图标使用**（新增待决项）
 现阶段保持原计划，详情窗展示厂商图标与名称。

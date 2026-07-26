@@ -46,6 +46,7 @@ fn main() {
                 })
                 .build(app)?;
 
+            spawn_stdin_control(app.handle().clone());
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -57,6 +58,36 @@ fn main() {
                 api.prevent_exit();
             }
         });
+}
+
+/// 从 stdin 接受控制指令，让测量脚本能无人值守地驱动开关窗。
+///
+/// 为什么需要它：`measure.sh` 要在三个时点采样，中间必须真的打开和关闭窗口。
+/// 靠人点托盘就无法自动化，而测量本身要求时序可控、可重复。
+///
+/// 用 stdin 而不是信号或 IPC，是因为它零依赖且跨平台；
+/// 读到的每一行 `toggle` 触发一次开关。
+///
+/// 窗口操作必须回到主线程执行——部分平台不允许在其它线程创建窗口。
+fn spawn_stdin_control<R: Runtime>(app: AppHandle<R>) {
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        let stdin = std::io::stdin();
+        for line in stdin.lock().lines().map_while(Result::ok) {
+            match line.trim() {
+                "toggle" => {
+                    let handle = app.clone();
+                    let _ = app.run_on_main_thread(move || toggle_detail(&handle));
+                }
+                "quit" => {
+                    let handle = app.clone();
+                    let _ = app.run_on_main_thread(move || handle.exit(0));
+                    break;
+                }
+                _ => {}
+            }
+        }
+    });
 }
 
 /// 打开或关闭详情窗。
