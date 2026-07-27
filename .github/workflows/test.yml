@@ -115,6 +115,58 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo clippy -p quota-providers --features http --all-targets -- -D warnings
 
+  # 桌面外壳（apps/desktop/src-tauri）。
+  #
+  # 这个 job 存在的理由，是阶段 D 在真机上踩到的一个坑：外壳**不在主
+  # workspace 里**（它要 WebKitGTK/GTK，核心 crate 一个都不要），
+  # 于是 core job 的 `cargo test --workspace` 根本不碰它——外壳的
+  # 26 项测试、clippy、以及能不能编出可用的 release 版本，CI 全都没管过。
+  #
+  # 只跑 Windows：1.0 只发 Windows（§18.13、§18.16）。Linux 上编外壳
+  # 还要装一堆 GTK 开发包，为一个不发布的平台不值得。
+  shell:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+
+      # tauri-build 在非开发模式下要求 frontendDist 已经存在，
+      # 所以前端必须先构建。
+      - name: 前端
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm run build
+          npm run test
+
+      - name: 外壳测试
+        working-directory: apps/desktop/src-tauri
+        run: cargo test
+
+      - name: 外壳 clippy
+        working-directory: apps/desktop/src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+
+      # **这一步是这个 job 的主要目的。**
+      #
+      # Tauri 靠 `custom-protocol` 特性区分开发与发布，不是靠 `--release`。
+      # 少了它，编出来的 release 版本窗口会去连 localhost:5173，显示浏览器的
+      # 「无法访问此页面」——而托盘一切正常，光看托盘发现不了。
+      # 详见 docs/testing/phase-d-windows.md 第一节。
+      - name: 可发布的 release 构建
+        working-directory: apps/desktop/src-tauri
+        run: cargo build --release --features custom-protocol
+
   # 平台凭据后端（PROJECT_PLAN.md §10.1）。
   #
   # 这个 job 存在的理由：开发机是 WSL，**装不了也跑不了 Secret Service**

@@ -1,14 +1,26 @@
 [package]
 name = "quotadock-shell"
-description = "阶段 B.5 的最小 Tauri 外壳，用于验证 WebView 的空闲驻留成本。非产品代码。"
+description = "QuotaDock 桌面外壳：托盘、详情窗、设置窗。"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.77"
+rust-version = "1.89"
 license = "Apache-2.0"
 publish = false
 
 # 刻意不继承根 workspace：本 crate 需要 WebKitGTK / GTK 等系统依赖，
 # 而核心 crate 一个都不需要。理由见根 Cargo.toml 的 exclude 注释。
+
+[features]
+# **发布构建必须带上这个。**
+#
+# Tauri 判断「开发还是发布」看的是这个特性，**不是** `--release`。
+# 不带它编出来的 release 二进制会去连 `devUrl`（localhost:5173），
+# 窗口里显示的是浏览器的 ERR_CONNECTION_REFUSED 错误页——托盘一切正常，
+# 只有点开窗口才看得出来。
+#
+# `cargo tauri build` 会自动加上；手工 `cargo build --release` 不会。
+# main.rs 里有一条 `compile_error!` 兜住这个坑，别删。
+custom-protocol = ["tauri/custom-protocol"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

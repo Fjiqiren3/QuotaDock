@@ -14,10 +14,25 @@ use crate::error::ProviderError;
 /// 稳定的内部厂商标识。
 ///
 /// 不使用可翻译的显示名作为键（§12）。显示名由 UI 层按语言查表得到。
+///
+/// # 为什么 DeepSeek 要单独 rename
+///
+/// `rename_all = "snake_case"` 会把 `DeepSeek` 变成 `deep_seek`，而
+/// [`Self::as_key`] 给的是 `deepseek`。两者曾经同时存在于磁盘上：
+/// config.json 写 `deep_seek`，而 cache.json、日志、诊断导出、
+/// **以及凭据存储的目标名**（`QuotaDock.deepseek.cn`）写 `deepseek`。
+///
+/// 光是不好看倒也罢了，真正的风险是将来有人「统一一下」把 `as_key`
+/// 改成 `deep_seek`——那会让凭据存储的目标名跟着变，用户已保存的凭据
+/// 当场变成找不到。所以对齐的方向只能是让 serde 迁就 `as_key`。
+///
+/// `alias` 收下旧写法：已经写成 `deep_seek` 的配置文件照样读得进来，
+/// 不会被当成损坏文件而丢掉用户的设置（§12）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderId {
     KimiCode,
+    #[serde(rename = "deepseek", alias = "deep_seek")]
     DeepSeek,
     Zhipu,
 }
@@ -363,6 +378,54 @@ mod tests {
             !q.is_displayable(),
             "智谱未知 unit 编码时，猜一个时长比不显示更糟"
         );
+    }
+}
+
+#[cfg(test)]
+mod 厂商标识 {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    const 全部: [ProviderId; 3] = [
+        ProviderId::KimiCode,
+        ProviderId::DeepSeek,
+        ProviderId::Zhipu,
+    ];
+
+    #[test]
+    fn 序列化写法与as_key一致() {
+        // 这条锁住的是磁盘上的写法只有一种。
+        //
+        // 曾经有两种：config.json 走 serde 写 `deep_seek`，
+        // cache.json / 日志 / 诊断 / 凭据存储目标名走 as_key 写 `deepseek`。
+        // 同一家厂商在同一台机器上有两个名字，排查问题时极易被误导。
+        for id in 全部 {
+            let json = serde_json::to_string(&id).unwrap();
+            assert_eq!(
+                json,
+                format!("\"{}\"", id.as_key()),
+                "{id:?} 的 serde 写法与 as_key 不一致"
+            );
+        }
+    }
+
+    #[test]
+    fn 旧写法的配置仍然读得进来() {
+        // 磁盘上已经存在写着 `deep_seek` 的配置。读不进来会被当成损坏文件，
+        // 用户的厂商启用状态与站点设置会被静默重置。
+        let old: ProviderId = serde_json::from_str("\"deep_seek\"").unwrap();
+        assert_eq!(old, ProviderId::DeepSeek);
+    }
+
+    #[test]
+    fn 凭据存储的目标名不会因为序列化改动而变() {
+        // 目标名进了 Windows 凭据管理器与 macOS 钥匙串。它一变，
+        // 用户已保存的凭据当场就找不到了，而且没有任何报错——
+        // 只会显示「未配置」。这条测试是那个后果的守门人。
+        assert_eq!(ProviderId::DeepSeek.as_key(), "deepseek");
+        assert_eq!(ProviderId::KimiCode.as_key(), "kimi_code");
+        assert_eq!(ProviderId::Zhipu.as_key(), "zhipu");
     }
 }
 

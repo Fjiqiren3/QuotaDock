@@ -58,6 +58,23 @@ fn main() {
         println!("{dpi:>5} → {size}px：{} 个状态已导出", cases.len());
     }
 
+    // 16px 的字符点阵图，用来跟真机截图逐像素比对。
+    //
+    // 「图标在 Windows 上有没有被缩放」这件事，肉眼看截图只能看个大概，
+    // 但把两边都摊成字符网格就能逐格对。缩放过的图形状必然对不上。
+    let mut ascii = String::new();
+    for (name, summary) in &cases {
+        ascii.push_str(&format!("== {name} (16px)\n"));
+        ascii.push_str(&to_ascii(
+            &tray::render(summary, 16, TrayDisplay::Percent),
+            16,
+        ));
+        ascii.push('\n');
+    }
+    let ascii_path = out.join("ascii-16.txt");
+    fs::write(&ascii_path, ascii).expect("写入点阵图");
+    println!("\n点阵图：{}", ascii_path.display());
+
     for (mode, name) in [
         (TrayDisplay::Percent, "sheet-percent"),
         (TrayDisplay::StatusOnly, "sheet-status-only"),
@@ -72,6 +89,23 @@ fn main() {
     println!("  16-ok-0 与 16-ok-unavailable —— 100% DPI 下必须一眼能分辨");
     println!("  16/20/24/32-ok-72            —— 各 DPI 下数字是否都读得出");
     println!("  sheet-status-only            —— 关掉读数后故障是否仍然明显");
+}
+
+/// 摊成字符网格：`#` 不透明，`+` 半透明（抗锯齿边），`.` 空。
+fn to_ascii(rgba: &[u8], size: u32) -> String {
+    let size = size as usize;
+    let mut s = String::new();
+    for y in 0..size {
+        for x in 0..size {
+            s.push(match rgba[(y * size + x) * 4 + 3] {
+                0..=20 => '.',
+                21..=200 => '+',
+                _ => '#',
+            });
+        }
+        s.push('\n');
+    }
+    s
 }
 
 /// 每个像素放大到 8×8，方便肉眼看清点阵；不做任何插值。

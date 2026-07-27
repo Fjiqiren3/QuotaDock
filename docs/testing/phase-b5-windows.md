@@ -62,10 +62,21 @@ cd C:\src\QuotaDock
 
 ```powershell
 cd C:\src\QuotaDock\apps\desktop\src-tauri
-cargo build --release
+cargo build --release --features custom-protocol
 ```
 
 首次编译要拉依赖并编译 Tauri，约几分钟。
+
+> **`--features custom-protocol` 不能省。** Tauri 判断「开发还是发布」
+> 看的是这个特性而不是 `--release`；不带它编出来的二进制窗口会去连
+> `localhost:5173`，显示浏览器的「无法访问此页面」。
+> 托盘那部分完全正常，所以只测托盘的话发现不了——阶段 D 就是这么踩到的，
+> 见 `phase-d-windows.md` 第一节。现在 `main.rs` 里有编译期断言挡着，
+> 漏了会直接编译失败。
+>
+> 本文档原先写的是不带特性的 `cargo build --release`，因此阶段 B.5 与
+> 阶段 C 在 Windows 上跑的都是开发模式的二进制。那两次测的是托盘与
+> 内存占用，结论不受影响；**窗口内容是阶段 D 才第一次真正验证的**。
 
 注意外壳**刻意不在主 workspace 里**（见根 `Cargo.toml` 的 `exclude`），
 所以要 `cd` 进 `src-tauri` 再编译，不能在仓库根目录 `cargo build --workspace`。

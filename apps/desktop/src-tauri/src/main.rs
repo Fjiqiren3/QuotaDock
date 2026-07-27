@@ -17,6 +17,20 @@
 // Windows 下不弹控制台窗口。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+// 发布构建必须启用 `custom-protocol`，否则 Tauri 仍然按开发模式编译，
+// 窗口会去连 `devUrl`（localhost:5173），用户看到的是浏览器的
+// 「无法访问此页面」错误页。
+//
+// 这个坑在真机上花了一轮才发现，因为**托盘完全正常**——图标、tooltip、
+// 菜单、刷新全都对，只有点开窗口才露馅。所以这里用编译期错误挡住，
+// 而不是写进文档指望下次记得。
+#[cfg(all(not(debug_assertions), dev))]
+compile_error!(
+    "release 构建缺少 custom-protocol 特性：这样编出来的窗口会去连 \
+     localhost:5173 而不是打包好的界面。用 `cargo tauri build`，\
+     或 `cargo build --release --features custom-protocol`。"
+);
+
 mod commands;
 mod state;
 mod tray;
