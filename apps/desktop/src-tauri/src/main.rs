@@ -32,6 +32,8 @@ use tauri::{
     AppHandle, Manager, Runtime, WebviewUrl, WebviewWindowBuilder,
 };
 
+use tauri_plugin_autostart::ManagerExt as _;
+
 use state::{AppState, Paths};
 
 const DETAIL_WINDOW: &str = "detail";
@@ -39,6 +41,12 @@ const SETTINGS_WINDOW: &str = "settings";
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_autostart::init(
+            // 只注册登录项，不带参数：应用启动时本就不开窗（§4.1），
+            // 不需要额外的 --hidden 之类的开关。
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .invoke_handler(tauri::generate_handler![
             commands::get_snapshots,
             commands::refresh_now,
@@ -47,6 +55,8 @@ fn main() {
             commands::reorder_providers,
             commands::set_primary,
             commands::set_interval,
+            commands::get_autostart,
+            commands::set_autostart,
             commands::set_secret,
             commands::delete_secret,
             commands::export_diagnostics,
@@ -73,6 +83,7 @@ fn main() {
             };
 
             app.manage(AppState::load(paths, secret_store()));
+            reconcile_autostart(app.handle());
             build_tray(app.handle())?;
             // 启动时先按「尚未刷新」画一次，避免托盘先显示默认图标再跳变。
             update_tray(app.handle());
@@ -119,6 +130,29 @@ fn resolve_paths<R: Runtime>(app: &AppHandle<R>) -> Paths {
         lock: data_dir.join("instance.lock"),
         log: data_dir.join("quotadock.log"),
     }
+}
+
+/// 让系统的登录项状态与配置一致。
+///
+/// **配置里的 `start_at_login` 是意图，系统的登录项才是事实**，两者会不一致：
+/// 用户可能在任务管理器里禁用了启动项，或者用别的工具清理过。启动时对齐一次，
+/// 以配置为准——用户在本应用里的选择应当胜出。
+///
+/// 反过来做（以系统为准改写配置）会让「用户在设置里勾了但被外部工具关掉」
+/// 变成静默失效，用户再打开设置看到的还是勾着的，永远查不出问题。
+fn reconcile_autostart<R: Runtime>(app: &AppHandle<R>) {
+    let want = app.state::<AppState>().config().start_at_login;
+    let manager = app.autolaunch();
+    let actual = manager.is_enabled().unwrap_or(false);
+    if want == actual {
+        return;
+    }
+    // 失败不阻止启动：开机启动是便利功能，没它应用照样能用。
+    let _ = if want {
+        manager.enable()
+    } else {
+        manager.disable()
+    };
 }
 
 fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {

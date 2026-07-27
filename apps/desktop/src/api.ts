@@ -83,6 +83,14 @@ export const api = {
     invoke<SnapshotView>("set_secret", { id, site, secret }),
   deleteSecret: (id: string, site: string) => invoke<void>("delete_secret", { id, site }),
 
+  /**
+   * 读取**系统实际的**登录项状态，而不是配置里的意图。
+   *
+   * 两者会不一致：用户可能在任务管理器里禁用过。显示配置值就是在骗人。
+   */
+  getAutostart: () => invoke<boolean>("get_autostart"),
+  setAutostart: (enabled: boolean) => invoke<void>("set_autostart", { enabled }),
+
   exportDiagnostics: () => invoke<string>("export_diagnostics"),
 };
 

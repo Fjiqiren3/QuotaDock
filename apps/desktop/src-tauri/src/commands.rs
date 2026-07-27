@@ -307,6 +307,39 @@ pub fn delete_secret(state: State<'_, AppState>, id: String, site: String) -> Re
         .map_err(|e| e.to_string())
 }
 
+/// 读取**系统实际的**登录项状态，而不是配置里的意图。
+///
+/// 界面应当显示事实：用户可能在任务管理器里禁用过，那时配置说 true 而
+/// 系统是 false，显示 true 就是在骗人。
+#[tauri::command]
+pub fn get_autostart(app: tauri::AppHandle) -> bool {
+    use tauri_plugin_autostart::ManagerExt as _;
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
+/// 设置开机启动。
+///
+/// **先改系统再写配置**：系统那步失败时不写配置，否则界面会显示一个
+/// 并未生效的状态。
+#[tauri::command]
+pub fn set_autostart(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    use tauri_plugin_autostart::ManagerExt as _;
+    let manager = app.autolaunch();
+    if enabled {
+        manager.enable().map_err(|e| e.to_string())?;
+    } else {
+        manager.disable().map_err(|e| e.to_string())?;
+    }
+
+    let mut c = state.config();
+    c.start_at_login = enabled;
+    state.set_config(c)
+}
+
 /// 导出诊断信息（§6.1）。已脱敏，可直接粘贴到 issue。
 #[tauri::command]
 pub fn export_diagnostics(state: State<'_, AppState>) -> String {

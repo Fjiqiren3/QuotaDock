@@ -1138,6 +1138,9 @@ WSLg 提供了可用的 `DISPLAY` 与 `WAYLAND_DISPLAY`，因此装上依赖后
   + `apps/desktop/src-tauri/tray.rs`（像素）。Windows 动态渲染数字图标
   + tooltip，macOS 菜单栏文字。
 
+- ✅ 开机启动 → `tauri-plugin-autostart`。**已在 Windows 注册表上双向
+  实测**：配置为 true 时登录项写入 `HKCU\...\Run`，改回 false 时移除。
+
 **Windows 真机验证**（经 WSL interop 驱动）：完整应用构建、启动、托盘常驻，
 空闲 RSS 10 MB（阈值 40），配置与日志落到 AppData 的标准位置，
 Credential Manager 后端的往返测试真实执行通过。

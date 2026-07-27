@@ -40,7 +40,12 @@ fn main() {
         let png = to_png(&tray::render(summary), tray::ICON_SIZE);
         let path = out.join(format!("{name}.png"));
         fs::write(&path, png).expect("写入 PNG");
-        println!("{:<18} glyph={:<3} {}", name, summary.glyph(), path.display());
+        println!(
+            "{:<18} glyph={:<3} {}",
+            name,
+            summary.glyph(),
+            path.display()
+        );
     }
 
     println!("\n共 {} 张。重点看两组：", cases.len());
@@ -112,7 +117,11 @@ fn crc32(data: &[u8]) -> u32 {
     for &b in data {
         crc ^= b as u32;
         for _ in 0..8 {
-            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xedb8_8320 } else { crc >> 1 };
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xedb8_8320
+            } else {
+                crc >> 1
+            };
         }
     }
     !crc

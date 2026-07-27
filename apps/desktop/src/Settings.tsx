@@ -213,6 +213,12 @@ function ProviderRow({
 
 function General({ config, onChanged }: { config: ConfigView; onChanged: () => void }) {
   const [copied, setCopied] = useState(false);
+  // 显示系统的实际状态，不是配置里的意图——用户可能在任务管理器里禁用过。
+  const [autostart, setAutostart] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    api.getAutostart().then(setAutostart);
+  }, []);
 
   return (
     <div className="general">
@@ -229,6 +235,28 @@ function General({ config, onChanged }: { config: ConfigView; onChanged: () => v
           }}
         />
         <span className="hint">分钟（5–1440，各厂商另有最小间隔保护）</span>
+      </div>
+
+      <div className="field">
+        <span className="label">开机启动</span>
+        <label>
+          <input
+            type="checkbox"
+            checked={autostart ?? false}
+            disabled={autostart === null}
+            onChange={async (e) => {
+              const want = e.target.checked;
+              try {
+                await api.setAutostart(want);
+              } finally {
+                // 无论成败都重新读系统状态：设置失败时界面不该显示成功了。
+                setAutostart(await api.getAutostart());
+                onChanged();
+              }
+            }}
+          />
+          随系统启动
+        </label>
       </div>
 
       <div className="field">

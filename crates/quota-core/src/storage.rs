@@ -94,7 +94,15 @@ pub fn load_or_default<T: DeserializeOwned + Default>(path: impl AsRef<Path>) ->
         Err(_) => return (T::default(), Loaded::Missing),
     };
 
-    match serde_json::from_str::<T>(&text) {
+    // 去掉 UTF-8 BOM。
+    //
+    // 实测踩到：PowerShell 的 `Set-Content -Encoding UTF8` 与旧版记事本都会写
+    // BOM，而 serde_json 遇到 BOM 直接报错。不处理的话，**任何手工编辑过配置
+    // 的用户都会莫名其妙「丢失所有设置」**——文件被当成损坏、恢复默认值，
+    // 而用户完全不知道发生了什么。
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+
+    match serde_json::from_str::<T>(text) {
         Ok(v) => (v, Loaded::Ok),
         Err(_) => {
             let backup = path.with_extension("corrupt");
@@ -137,6 +145,21 @@ mod tests {
         let (c, state): (Config, _) = load_or_default(&p);
         assert_eq!(state, Loaded::Missing);
         assert_eq!(c.providers.len(), KNOWN_PROVIDERS.len(), "默认值应是可用的");
+    }
+
+    #[test]
+    fn 带utf8_bom的文件能正常解析() {
+        // PowerShell 的 Set-Content -Encoding UTF8 与旧版记事本都会写 BOM。
+        // 不容忍它的话，任何手工编辑过配置的用户都会莫名其妙丢失设置。
+        let p = dir("bom").join("config.json");
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+        bytes.extend_from_slice(br#"{"schema_version":1,"start_at_login":true}"#);
+        fs::write(&p, bytes).unwrap();
+
+        let (c, state): (Config, _) = load_or_default(&p);
+        assert_eq!(state, Loaded::Ok, "带 BOM 不该被当成损坏");
+        assert!(c.start_at_login, "内容要正确解析出来");
     }
 
     #[test]
