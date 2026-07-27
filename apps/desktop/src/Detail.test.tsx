@@ -103,7 +103,11 @@ describe("详情窗的「没有数据」区分", () => {
     ]);
     await screen.findByText("5 小时");
 
-    expect(container.textContent).not.toContain("42");
+    // 只看百分比本身。原先是拿整个 container.textContent 找 "42"，
+    // 而「最后更新 08:42」里也有 42——这条测试每天在 42 分那一分钟会自己挂掉，
+    // 挂的时候还看起来像是产品坏了。
+    const values = [...container.querySelectorAll(".value")].map((e) => e.textContent);
+    expect(values).toEqual(["25%"]);
     expect(container.querySelectorAll(".bar")).toHaveLength(1);
   });
 });

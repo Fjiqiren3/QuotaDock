@@ -134,12 +134,58 @@ pub enum Language {
     En,
 }
 
+/// 系统栏图标显示什么。
+///
+/// 阶段 D 的退出标准要求「所有显示模式都能通过设置关闭」。动态渲染的百分比
+/// 数字就是一种显示模式：16×16 的通知区域里一个 5×7 的数字并非人人读得清，
+/// 也有人单纯不想让额度数字一直挂在屏幕上给旁人看见。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrayDisplay {
+    /// 环形进度 + 十位数字。
+    #[default]
+    Percent,
+    /// 只有状态色，不含任何读数。
+    ///
+    /// 注意这里关掉的是**读数**，不是**警示**：刷新失败、数据算不出、尚未配置
+    /// 这三种情况仍然要在图标上标出来。用户关掉的是「我用了多少」，
+    /// 不是「这东西现在是不是坏的」——把后者一起藏掉就成了 §4.4 说的
+    /// 「看起来一切正常」。
+    StatusOnly,
+}
+
+impl TrayDisplay {
+    /// 给界面层用的稳定字符串，与 serde 表示一致。
+    ///
+    /// 命令层别处用的是 `format!("{:?}").to_lowercase()`，那个写法只在单词
+    /// 枚举上碰巧成立：`StatusOnly` 会被它变成 `statusonly`，与配置文件里的
+    /// `status_only` 对不上。这里写死。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Percent => "percent",
+            Self::StatusOnly => "status_only",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "percent" => Some(Self::Percent),
+            "status_only" => Some(Self::StatusOnly),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Appearance {
     #[serde(default)]
     pub theme: Theme,
     #[serde(default)]
     pub language: Language,
+    /// 旧配置没有这个字段，`default` 让它落到 [`TrayDisplay::Percent`]，
+    /// 与本字段出现之前的行为一致，因此不需要提升 [`SCHEMA_VERSION`]。
+    #[serde(default)]
+    pub tray: TrayDisplay,
 }
 
 /// 代理设置。
@@ -434,5 +480,26 @@ mod tests {
 
         assert_eq!(c.get(ProviderId::Zhipu).unwrap().site, Site::Global);
         assert_eq!(c.get(ProviderId::DeepSeek).unwrap().site, Site::Cn);
+    }
+
+    #[test]
+    fn 托盘显示模式的字符串与序列化一致() {
+        // as_str 是手写的，serde 是派生的，两者说的必须是同一个词——
+        // 不一致的话「设置里选了仅状态图标，重启后又变回数字」。
+        for mode in [TrayDisplay::Percent, TrayDisplay::StatusOnly] {
+            let json = serde_json::to_string(&mode).unwrap();
+            assert_eq!(json, format!("\"{}\"", mode.as_str()));
+            assert_eq!(TrayDisplay::parse(mode.as_str()), Some(mode));
+        }
+        assert_eq!(TrayDisplay::parse("statusonly"), None);
+    }
+
+    #[test]
+    fn 旧配置没有托盘显示字段时落到默认的百分比() {
+        // 加字段不得改变已有用户看到的东西，因此这里也不提升 schema_version。
+        let old = r#"{"schema_version":1,"appearance":{"theme":"dark","language":"zh"}}"#;
+        let c: Config = serde_json::from_str(old).unwrap();
+        assert_eq!(c.appearance.tray, TrayDisplay::Percent);
+        assert_eq!(c.appearance.theme, Theme::Dark);
     }
 }

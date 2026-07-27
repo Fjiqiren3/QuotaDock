@@ -92,6 +92,37 @@ impl AppState {
         }
     }
 
+    /// 采纳一次验证得到的快照。
+    ///
+    /// [`Self::probe`] 拿到的是一次货真价实的成功读取，扔掉可惜：用户刚在设置里
+    /// 填好凭据，托盘却要等到下一个刷新周期才不再显示「未配置」。
+    pub fn adopt(&self, snapshot: &ProviderSnapshot) {
+        let cache_path = self.paths.cache.clone();
+        let mut inner = self.lock();
+        inner
+            .snapshots
+            .retain(|s| s.provider_id != snapshot.provider_id);
+        inner.snapshots.push(snapshot.clone());
+        if inner.cache.store(snapshot) {
+            let _ = storage::save(&cache_path, &inner.cache);
+        }
+    }
+
+    /// 记下「后台刷新线程 panic 了一次，已跳过本轮」。
+    ///
+    /// 只记这一件事，不带 panic 消息：panic 消息是运行时拼出来的字符串，
+    /// 什么都可能带上，而 §10.2 的日志只收类型化字段。要看完整 panic 就用
+    /// debug 构建，默认 hook 会照常打到 stderr。
+    ///
+    /// 日志里出现这条就说明有 bug 要查——它不是一个「已处理」的正常状态，
+    /// 只是不让它把整个刷新服务带走。
+    pub fn log_refresh_panic(&self) {
+        self.log(
+            Level::Error,
+            &LogEvent::default().note("refresh tick panicked, skipped"),
+        );
+    }
+
     /// 测试用：全内存，不碰磁盘。
     #[cfg(test)]
     pub fn in_memory() -> Self {
@@ -117,8 +148,21 @@ impl AppState {
         self.lock().config.clone()
     }
 
+    /// 供展示用的快照。
+    ///
+    /// 出口处统一按年龄降级（[`quota_core::demote_stale`]），托盘与详情窗
+    /// 因此看到同一份事实。放在这里而不是各调用点，是因为「哪个界面忘了判新鲜度」
+    /// 是个太容易犯又几乎看不出来的错误——两个界面对同一份数据给出不同说法时，
+    /// 用户只会更困惑。
+    ///
+    /// 存的那份不动：降级只是展示口径，写回去会把「上次确实刷新成功过」抹掉。
     pub fn snapshots(&self) -> Vec<ProviderSnapshot> {
-        self.lock().snapshots.clone()
+        let inner = self.lock();
+        quota_core::demote_stale(
+            &inner.snapshots,
+            chrono::Utc::now(),
+            inner.config.refresh.interval(),
+        )
     }
 
     pub fn config_recovered(&self) -> Option<PathBuf> {
@@ -147,8 +191,24 @@ impl AppState {
         self.store.set(SecretRef::new(provider, site), secret)
     }
 
+    /// 删除凭据，并把该厂商的数据一起丢掉。
+    ///
+    /// 只删凭据是不够的：快照与缓存里还留着上一次取到的额度，托盘和详情窗
+    /// 会继续把它当有效数据显示，直到下一轮刷新才变成「凭据缺失」。
+    /// 用户刚亲手删掉一个账号，却还看得见那个账号的数字——这既是 §4.4 的
+    /// 「看起来一切正常」，也说不过去（§10.4）。
+    ///
+    /// 凭据删除失败时**不动数据**：那种情况下凭据还在，数据仍然有效。
     pub fn delete_secret(&self, provider: ProviderId, site: Site) -> Result<(), SecretError> {
-        self.store.delete(SecretRef::new(provider, site))
+        self.store.delete(SecretRef::new(provider, site))?;
+
+        let cache_path = self.paths.cache.clone();
+        let mut inner = self.lock();
+        inner.snapshots.retain(|s| s.provider_id != provider);
+        if inner.cache.forget(provider) {
+            let _ = storage::save(&cache_path, &inner.cache);
+        }
+        Ok(())
     }
 
     /// 某厂商是否已配置凭据。只回答有无，不回答内容。
@@ -320,5 +380,63 @@ mod tests {
         let s = AppState::in_memory();
         assert!(s.snapshots().is_empty());
         assert_eq!(s.config().providers.len(), 3);
+    }
+
+    fn 成功快照(id: ProviderId) -> ProviderSnapshot {
+        ProviderSnapshot {
+            provider_id: id,
+            site: Site::Cn,
+            fetched_at: chrono::Utc::now(),
+            status: quota_core::SnapshotStatus::Ok,
+            quotas: Vec::new(),
+            balances: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn 删除凭据会一并丢掉该厂商的数据() {
+        // 只删凭据的话，托盘和详情窗会接着显示那个账号的额度，
+        // 直到下一轮刷新才变脸。用户刚亲手删掉账号却还看得见它的数字。
+        let s = AppState::in_memory();
+        s.set_secret(ProviderId::DeepSeek, Site::Cn, "k").unwrap();
+        s.adopt(&成功快照(ProviderId::DeepSeek));
+        s.adopt(&成功快照(ProviderId::Zhipu));
+        assert_eq!(s.snapshots().len(), 2);
+
+        s.delete_secret(ProviderId::DeepSeek, Site::Cn).unwrap();
+
+        let left = s.snapshots();
+        assert_eq!(left.len(), 1, "被删厂商的快照应当一起消失");
+        assert_eq!(left[0].provider_id, ProviderId::Zhipu, "别的厂商不受影响");
+    }
+
+    #[test]
+    fn 采纳验证结果后托盘立刻有数据可用() {
+        // §18.15 让用户保存凭据时当场看到结果，那次读取本身就是有效数据。
+        let s = AppState::in_memory();
+        s.adopt(&成功快照(ProviderId::KimiCode));
+        assert_eq!(s.snapshots().len(), 1);
+
+        // 同一家再采纳一次不该叠加成两条。
+        s.adopt(&成功快照(ProviderId::KimiCode));
+        assert_eq!(s.snapshots().len(), 1);
+    }
+
+    #[test]
+    fn 快照放太久会自报为缓存() {
+        // 展示口径统一在 snapshots() 出口处判新鲜度，托盘与详情窗因此
+        // 不会对同一份数据给出不同说法。
+        let s = AppState::in_memory();
+        let mut old = 成功快照(ProviderId::Zhipu);
+        old.fetched_at = chrono::Utc::now() - chrono::Duration::days(7);
+        s.adopt(&old);
+
+        assert!(
+            matches!(
+                s.snapshots()[0].status,
+                quota_core::SnapshotStatus::Stale { .. }
+            ),
+            "七天前的数据不能还显示成刚取到的"
+        );
     }
 }

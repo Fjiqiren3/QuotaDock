@@ -54,12 +54,16 @@ export interface ProviderConfigView {
   has_secret: boolean;
 }
 
+/** 托盘图标显示什么。与 `quota_core::TrayDisplay` 的 serde 表示一致。 */
+export type TrayDisplay = "percent" | "status_only";
+
 export interface ConfigView {
   providers: ProviderConfigView[];
   primary: string | null;
   interval_minutes: number;
   theme: string;
   language: string;
+  tray_display: TrayDisplay;
   start_at_login: boolean;
   proxy_mode: string;
   /** 非空表示配置文件曾损坏、已恢复默认值，备份留在这个路径。 */
@@ -77,6 +81,7 @@ export const api = {
   reorderProviders: (order: string[]) => invoke<void>("reorder_providers", { order }),
   setPrimary: (id: string | null) => invoke<void>("set_primary", { id }),
   setInterval: (minutes: number) => invoke<void>("set_interval", { minutes }),
+  setTrayDisplay: (mode: TrayDisplay) => invoke<void>("set_tray_display", { mode }),
 
   /** 保存并**立即验证**。返回本次验证的结果，供界面当场显示。 */
   setSecret: (id: string, site: string, secret: string) =>

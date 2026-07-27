@@ -21,6 +21,7 @@ mod commands;
 mod state;
 mod tray;
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use quota_core::{schedule, summary, LockError};
@@ -28,7 +29,7 @@ use quota_secrets::{MemoryStore, PlatformStore, SecretStore};
 use tauri::{
     image::Image,
     menu::{Menu, MenuItem, PredefinedMenuItem},
-    tray::TrayIconBuilder,
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Manager, Runtime, WebviewUrl, WebviewWindowBuilder,
 };
 
@@ -38,6 +39,16 @@ use state::{AppState, Paths};
 
 const DETAIL_WINDOW: &str = "detail";
 const SETTINGS_WINDOW: &str = "settings";
+
+/// 通知区域图标当前应当画多大。
+///
+/// **只在主线程写，任何线程可读。** 查询显示器信息要走 tao 的事件循环，
+/// 那是主线程的东西；而画图标的是后台刷新线程。用一个原子量把两者隔开，
+/// 比让刷新线程去碰事件循环安全得多。
+///
+/// 初值取 [`tray::FALLBACK_SIZE`]：万一显示器查询失败，
+/// 宁可画大了被系统缩小，也不要画小了被放大。
+static ICON_SIZE: AtomicU32 = AtomicU32::new(tray::FALLBACK_SIZE);
 
 fn main() {
     tauri::Builder::default()
@@ -55,6 +66,7 @@ fn main() {
             commands::reorder_providers,
             commands::set_primary,
             commands::set_interval,
+            commands::set_tray_display,
             commands::get_autostart,
             commands::set_autostart,
             commands::set_secret,
@@ -85,6 +97,9 @@ fn main() {
             app.manage(AppState::load(paths, secret_store()));
             reconcile_autostart(app.handle());
             build_tray(app.handle())?;
+            // 这里是主线程，可以直接问显示器。第一张图标就得是对的尺寸，
+            // 否则启动瞬间会看到一张糊的。
+            refresh_icon_size(app.handle());
             // 启动时先按「尚未刷新」画一次，避免托盘先显示默认图标再跳变。
             update_tray(app.handle());
             spawn_refresh_loop(app.handle().clone());
@@ -167,9 +182,26 @@ fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .icon(app.default_window_icon().unwrap().clone())
         .tooltip("QuotaDock")
         .menu(&menu)
+        // §5.2：左键点击打开详情窗口，菜单留给右键。
+        // 默认两个键都弹菜单，那样「点一下看一眼」就变成了「点一下再选一次」。
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(|tray, event| {
+            // 只认「按下再抬起」的左键。用 Up 而不是 Down，
+            // 否则按住拖动图标（用户在通知区域里重排图标时常做）也会开窗。
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_detail(tray.app_handle());
+            }
+        })
         .on_menu_event(|app, event| match event.id.as_ref() {
-            "detail" => toggle_window(app, DETAIL_WINDOW, "QuotaDock", 420.0, 520.0),
-            "settings" => toggle_window(app, SETTINGS_WINDOW, "QuotaDock 设置", 560.0, 460.0),
+            // 菜单项写的是「打开」，就只负责打开：已经开着时置前，
+            // 而不是把它关掉。
+            "detail" => open_window(app, DETAIL_WINDOW, "QuotaDock", 420.0, 520.0),
+            "settings" => open_window(app, SETTINGS_WINDOW, "QuotaDock 设置", 560.0, 460.0),
             "refresh" => {
                 let handle = app.clone();
                 // 刷新会发网络请求，不能在 UI 线程做。
@@ -185,6 +217,21 @@ fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     Ok(())
 }
 
+/// 重新测一次通知区域要多大的图标。**必须在主线程调用。**
+///
+/// 用主显示器：Windows 的通知区域只存在于主显示器的任务栏上，副屏的任务栏
+/// 没有通知区域。用户在显示设置里改了哪台是主显示器时，这里会跟着变。
+///
+/// 拿不到显示器信息时保持原值不动——一个可能过时的尺寸也好过退回默认值。
+fn refresh_icon_size<R: Runtime>(app: &AppHandle<R>) {
+    if let Ok(Some(monitor)) = app.primary_monitor() {
+        ICON_SIZE.store(
+            tray::size_for_scale(monitor.scale_factor()),
+            Ordering::Relaxed,
+        );
+    }
+}
+
 /// 按最新快照更新托盘图标与提示。
 ///
 /// 图标是**动态渲染**的：Windows 通知区域只能放图标，没有文字位（§5.1.1），
@@ -194,9 +241,30 @@ fn update_tray<R: Runtime>(app: &AppHandle<R>) {
         return;
     };
     let state = app.state::<AppState>();
-    let summary = summary::summarize(&state.snapshots(), state.config().primary);
+    let config = state.config();
+    let summary = summary::summarize(&state.snapshots(), config.primary);
 
-    let icon = Image::new_owned(tray::render(&summary), tray::ICON_SIZE, tray::ICON_SIZE);
+    // 顺带让主线程复测一次 DPI，供**下一次**更新使用。发出去就不管，
+    // 不等结果：等结果就要跨线程同步，而这里可能正跑在刷新线程上。
+    // 慢一个周期对「用户刚改了缩放比例」这种事完全够用。
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || refresh_icon_size(&handle));
+
+    let size = ICON_SIZE.load(Ordering::Relaxed);
+    let mode = config.appearance.tray;
+
+    // 内容没变就什么都不做。这个循环每分钟醒一次，而绝大多数时候画面是一样的；
+    // 每次都去改系统托盘只是白给 shell 添活。
+    {
+        let key = (summary.clone(), size, mode);
+        let mut last = LAST_DRAWN.lock().unwrap_or_else(|e| e.into_inner());
+        if last.as_ref() == Some(&key) {
+            return;
+        }
+        *last = Some(key);
+    }
+
+    let icon = Image::new_owned(tray::render(&summary, size, mode), size, size);
     let _ = tray.set_icon(Some(icon));
 
     // tooltip 才是 Windows 上真正的「紧凑摘要」：图标只放得下一两个字符，
@@ -213,12 +281,22 @@ fn update_tray<R: Runtime>(app: &AppHandle<R>) {
     let _ = tray.set_title(Some(&summary.menubar_text()));
 }
 
-/// 打开或关闭一个窗口。
+/// 上一次真正画到托盘上的内容。用于跳过无变化的重画。
+static LAST_DRAWN: std::sync::Mutex<Option<(summary::Summary, u32, quota_core::TrayDisplay)>> =
+    std::sync::Mutex::new(None);
+
+/// 打开窗口；已经开着就置前并聚焦。
 ///
-/// 关闭走 `destroy()` 而不是 `hide()`：阶段 B.5 确立的约束（§8.3）。
-fn toggle_window<R: Runtime>(app: &AppHandle<R>, label: &str, title: &str, w: f64, h: f64) {
+/// **不做 toggle。** 这两个窗口都是 `skip_taskbar`，既不在任务栏也不在
+/// Alt+Tab 里，被别的窗口盖住之后用户唯一的入口就是托盘。若这里做 toggle，
+/// 「窗口在后面 → 从托盘点一下」的结果是把它关掉（连同没保存的输入），
+/// 用户会觉得什么都没发生，再点一次才重新出现。
+fn open_window<R: Runtime>(app: &AppHandle<R>, label: &str, title: &str, w: f64, h: f64) {
     if let Some(window) = app.get_webview_window(label) {
-        let _ = window.destroy();
+        // 已最小化时 set_focus 不会把它还原，先 unminimize。
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
         return;
     }
 
@@ -229,6 +307,19 @@ fn toggle_window<R: Runtime>(app: &AppHandle<R>, label: &str, title: &str, w: f6
         .resizable(true)
         .skip_taskbar(true)
         .build();
+}
+
+/// 左键点击托盘图标：显示详情窗。
+///
+/// **点击不负责关闭。** 「再点一次收起」需要判断窗口是不是正在最前面，
+/// 而在 Windows 上点击通知区域本身就会让前台窗口失去焦点——等消息传到这里
+/// 时 `is_focused()` 已经是 false，判断不出用户到底看不看得见那个窗口。
+/// 靠不住的判断会退化成「窗口在后面，点托盘却把它关了」。
+///
+/// 关窗留给窗口自己的关闭按钮（走 `destroy()` 而不是 `hide()`，
+/// 阶段 B.5 确立的约束，见 §8.3）。§5.2 要求的也是「点击后显示详情窗口」。
+fn show_detail<R: Runtime>(app: &AppHandle<R>) {
+    open_window(app, DETAIL_WINDOW, "QuotaDock", 420.0, 520.0);
 }
 
 /// 后台刷新循环。
@@ -250,61 +341,141 @@ fn spawn_refresh_loop<R: Runtime>(app: AppHandle<R>) {
         > = Default::default();
 
         loop {
-            let app_state = app.state::<AppState>();
-            let config = app_state.config();
-            let now = chrono::Utc::now();
-
-            let cond = schedule::Conditions {
-                online: true, // TODO(阶段 D)：接系统网络状态
-                detail_visible: app.get_webview_window(DETAIL_WINDOW).is_some(),
-                suspended: false,
-            };
-
-            let mut any_due = false;
-            for p in config.enabled() {
-                let policy = schedule::RefreshPolicy {
-                    interval: config.refresh.interval(),
-                    ..Default::default()
-                };
-                let st = state_map.entry(p.id).or_default();
-                if schedule::decide(schedule::Trigger::Scheduled, &policy, st, &cond, now)
-                    == schedule::Decision::Refresh
-                {
-                    any_due = true;
-                }
-            }
-
-            if any_due {
-                match app_state.refresh() {
-                    Ok(snapshots) => {
-                        for s in &snapshots {
-                            let st = state_map.entry(s.provider_id).or_default();
-                            st.last_attempt = Some(now);
-                            match &s.status {
-                                quota_core::SnapshotStatus::Ok => {
-                                    st.last_success = Some(now);
-                                    st.consecutive_failures = 0;
-                                    st.last_error = None;
-                                }
-                                quota_core::SnapshotStatus::Failed(e) => {
-                                    st.consecutive_failures += 1;
-                                    st.last_error = Some(e.clone());
-                                }
-                                quota_core::SnapshotStatus::Stale { .. } => {}
-                            }
-                        }
-                    }
-                    Err(_) => {
-                        // 构造客户端失败（例如代理地址无效）。不改各厂商的
-                        // 状态——问题不在厂商侧，下一轮还会重试。
-                    }
-                }
-                update_tray(&app);
-            }
+            // 一轮里任何地方 panic 都不能让这个线程停下。
+            //
+            // 线程死了不会有任何征兆：没有崩溃对话框，托盘图标还在，上面那个
+            // 数字还在——只是永远不动了。用户会照着一个几天前的数字做决定。
+            // 这是本产品最糟的失败方式，比直接崩掉还糟。
+            //
+            // 捕获后继续用同一份状态是安全的：`AppState` 的锁中毒后会
+            // `into_inner` 接着用（见 state.rs），不会连锁 panic。
+            //
+            // 注意 panic 的原始信息由默认 hook 打到 stderr，这里不记进日志——
+            // panic 消息是运行时字符串，可能带上任何东西，而 §10.2 的日志
+            // 只收类型化字段。
+            guarded(
+                || refresh_tick(&app, &mut state_map),
+                || app.state::<AppState>().log_refresh_panic(),
+            );
 
             // 醒来频率固定，是否真的刷新由 decide 决定。
             // 这样用户改了间隔或打开详情窗时，最迟一分钟内就会生效。
             std::thread::sleep(Duration::from_secs(60));
         }
     });
+}
+
+/// 跑一轮，panic 不外泄。
+///
+/// `AssertUnwindSafe` 在这里是站得住的：唯一跨轮共享的可变状态是
+/// `AppState` 与调度表，而 `AppState` 的锁中毒后会 `into_inner` 继续用
+/// （见 state.rs），不会连锁 panic。下一轮从一个仍然可用的状态重新开始。
+fn guarded(tick: impl FnOnce(), on_panic: impl FnOnce()) {
+    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(tick)).is_err() {
+        on_panic();
+    }
+}
+
+/// 一轮调度。
+///
+/// 拆出来只为让 [`spawn_refresh_loop`] 能整轮 `catch_unwind`。
+fn refresh_tick<R: Runtime>(
+    app: &AppHandle<R>,
+    state_map: &mut std::collections::BTreeMap<quota_core::ProviderId, schedule::RefreshState>,
+) {
+    let app_state = app.state::<AppState>();
+    let config = app_state.config();
+    let now = chrono::Utc::now();
+
+    let cond = schedule::Conditions {
+        online: true, // TODO(1.0 后)：接系统网络状态，见 §6.3
+        detail_visible: app.get_webview_window(DETAIL_WINDOW).is_some(),
+        suspended: false,
+    };
+
+    let mut any_due = false;
+    for p in config.enabled() {
+        let policy = schedule::RefreshPolicy {
+            interval: config.refresh.interval(),
+            ..Default::default()
+        };
+        let st = state_map.entry(p.id).or_default();
+        if schedule::decide(schedule::Trigger::Scheduled, &policy, st, &cond, now)
+            == schedule::Decision::Refresh
+        {
+            any_due = true;
+        }
+    }
+
+    if any_due {
+        match app_state.refresh() {
+            Ok(snapshots) => {
+                for s in &snapshots {
+                    let st = state_map.entry(s.provider_id).or_default();
+                    st.last_attempt = Some(now);
+                    match &s.status {
+                        quota_core::SnapshotStatus::Ok => {
+                            st.last_success = Some(now);
+                            st.consecutive_failures = 0;
+                            st.last_error = None;
+                        }
+                        quota_core::SnapshotStatus::Failed(e) => {
+                            st.consecutive_failures += 1;
+                            st.last_error = Some(e.clone());
+                        }
+                        quota_core::SnapshotStatus::Stale { .. } => {}
+                    }
+                }
+            }
+            Err(_) => {
+                // 构造客户端失败（例如代理地址无效）。不改各厂商的
+                // 状态——问题不在厂商侧，下一轮还会重试。
+            }
+        }
+    }
+
+    // **每轮都画，不只在刷新过之后画。**
+    //
+    // 数据过期是时间的函数（`demote_stale`），不是某次刷新的结果：数据放旧了
+    // 这件事没有任何一次刷新会来通知我们。只在刷新后重画的话，
+    // 「刷新停了」恰恰是那个永远不会被画出来的状态。
+    //
+    // 代价是每分钟渲染一张几百字节的位图，可以忽略；`update_tray` 里还会
+    // 比对内容，没变就不去碰系统托盘。
+    update_tray(app);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 让 panic 不往 stderr 打，测试输出才干净。返回时恢复原 hook。
+    fn 静默panic<T>(f: impl FnOnce() -> T) -> T {
+        let prev = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        let out = f();
+        std::panic::set_hook(prev);
+        out
+    }
+
+    #[test]
+    fn 一轮panic不会把刷新线程带走() {
+        // 这是本产品最糟的失败方式：线程死了没有任何征兆，托盘图标还在、
+        // 数字还在，只是永远不动了，用户会照着几天前的数字做决定。
+        let mut noted = false;
+        静默panic(|| guarded(|| panic!("模拟某个厂商解析崩了"), || noted = true));
+        assert!(noted, "panic 必须被记下来，不能静悄悄地吞掉");
+
+        // 关键在这一句：还能接着跑下一轮。
+        let mut ran = false;
+        guarded(|| ran = true, || unreachable!("这轮没 panic"));
+        assert!(ran, "上一轮 panic 之后循环必须继续");
+    }
+
+    #[test]
+    fn 没有panic时不会误报() {
+        let mut noted = false;
+        guarded(|| {}, || noted = true);
+        assert!(!noted);
+    }
 }

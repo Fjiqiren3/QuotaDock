@@ -24,15 +24,15 @@ pub mod storage;
 pub mod summary;
 
 pub use cache::Cache;
-pub use config::{Config, ProviderConfig};
+pub use config::{Config, ProviderConfig, TrayDisplay};
 pub use diagnostics::Environment;
 pub use error::{ErrorCategory, ProviderError};
 pub use i18n::keys;
 pub use instance::{acquire as acquire_instance_lock, InstanceLock, LockError};
 pub use log::{LogEvent, LogWriter};
 pub use model::{
-    Balance, BalanceItem, BalanceKind, Currency, ProviderId, ProviderSnapshot, Quota, QuotaUnit,
-    Site, SnapshotStatus, Window,
+    demote_stale, Balance, BalanceItem, BalanceKind, Currency, ProviderId, ProviderSnapshot, Quota,
+    QuotaUnit, Site, SnapshotStatus, Window,
 };
 pub use schedule::{Conditions, Decision, RefreshPolicy, RefreshState, SkipReason, Trigger};
 pub use storage::{load_or_default, save, Loaded, StorageError};

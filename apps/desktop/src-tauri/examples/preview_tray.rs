@@ -13,10 +13,16 @@
 use std::fs;
 use std::path::PathBuf;
 
-use quota_core::{Summary, SummaryState};
+use quota_core::{Summary, SummaryState, TrayDisplay};
 
+// 这个例子只用到 tray 的一部分；把整个模块搬进来自然会有用不上的东西，
+// 那不是死代码，是本例不关心的那一半。
+#[allow(dead_code)]
 #[path = "../src/tray.rs"]
 mod tray;
+
+/// Windows 上真实会出现的四档缩放。
+const SIZES: [(u32, &str); 4] = [(16, "100%"), (20, "125%"), (24, "150%"), (32, "200%")];
 
 fn main() {
     let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tray-preview");
@@ -36,21 +42,72 @@ fn main() {
         ("not-configured", s(SummaryState::NotConfigured, None)),
     ];
 
-    for (name, summary) in &cases {
-        let png = to_png(&tray::render(summary), tray::ICON_SIZE);
-        let path = out.join(format!("{name}.png"));
-        fs::write(&path, png).expect("写入 PNG");
-        println!(
-            "{:<18} glyph={:<3} {}",
-            name,
-            summary.glyph(),
-            path.display()
-        );
+    let mut n = 0;
+    for (size, dpi) in SIZES {
+        for (name, summary) in &cases {
+            for (mode, suffix) in [
+                (TrayDisplay::Percent, ""),
+                (TrayDisplay::StatusOnly, "-statusonly"),
+            ] {
+                let png = to_png(&tray::render(summary, size, mode), size);
+                let path = out.join(format!("{size:02}-{name}{suffix}.png"));
+                fs::write(&path, png).expect("写入 PNG");
+                n += 1;
+            }
+        }
+        println!("{dpi:>5} → {size}px：{} 个状态已导出", cases.len());
     }
 
-    println!("\n共 {} 张。重点看两组：", cases.len());
-    println!("  ok-0 与 ok-unavailable —— 必须一眼能分辨");
-    println!("  ok-99 与 ok-100        —— 十位数与「用尽」");
+    for (mode, name) in [
+        (TrayDisplay::Percent, "sheet-percent"),
+        (TrayDisplay::StatusOnly, "sheet-status-only"),
+    ] {
+        let path = out.join(format!("{name}.png"));
+        fs::write(&path, contact_sheet(&cases, mode)).expect("写入 PNG");
+        println!("\n拼版：{}", path.display());
+    }
+
+    println!("\n共 {} 张，在 {}", n + 2, out.display());
+    println!("重点看三组：");
+    println!("  16-ok-0 与 16-ok-unavailable —— 100% DPI 下必须一眼能分辨");
+    println!("  16/20/24/32-ok-72            —— 各 DPI 下数字是否都读得出");
+    println!("  sheet-status-only            —— 关掉读数后故障是否仍然明显");
+}
+
+/// 每个像素放大到 8×8，方便肉眼看清点阵；不做任何插值。
+const ZOOM: usize = 8;
+/// 单元格按最大的图标留位，各行才对得齐。
+const CELL: usize = 32 * ZOOM + 8;
+
+/// 把所有状态 × 所有 DPI 拼成一张图。
+///
+/// 分开 80 个文件没法比较，而「哪个更好认」只有并排看才判断得了。
+/// 行是 DPI 档位，列是状态；每格按真实像素放大，不插值——插值会把
+/// 「点阵到底糊不糊」这个唯一要看的信息抹掉。
+fn contact_sheet(cases: &[(&str, Summary)], mode: TrayDisplay) -> Vec<u8> {
+    let w = CELL * cases.len();
+    let h = CELL * SIZES.len();
+    let mut sheet = vec![0u8; w * h * 4];
+
+    for (row, (size, _)) in SIZES.iter().enumerate() {
+        for (col, (_, summary)) in cases.iter().enumerate() {
+            let icon = tray::render(summary, *size, mode);
+            let s = *size as usize;
+            // 在单元格里居中，各 DPI 的图标就以同一个中心排列。
+            let ox = col * CELL + (CELL - s * ZOOM) / 2;
+            let oy = row * CELL + (CELL - s * ZOOM) / 2;
+
+            for y in 0..s * ZOOM {
+                for x in 0..s * ZOOM {
+                    let src = ((y / ZOOM) * s + x / ZOOM) * 4;
+                    let dst = ((oy + y) * w + ox + x) * 4;
+                    sheet[dst..dst + 4].copy_from_slice(&icon[src..src + 4]);
+                }
+            }
+        }
+    }
+
+    to_png_sized(&sheet, w as u32, h as u32)
 }
 
 fn s(state: SummaryState, used_percent: Option<u8>) -> Summary {
@@ -65,18 +122,22 @@ fn s(state: SummaryState, used_percent: Option<u8>) -> Summary {
 /// 最小 PNG 编码器。与 tools/icons/generate.mjs 同样的理由：
 /// 为一张预览图引入图像库不值得。
 fn to_png(rgba: &[u8], size: u32) -> Vec<u8> {
+    to_png_sized(rgba, size, size)
+}
+
+fn to_png_sized(rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
     use std::io::Write;
 
-    let mut raw = Vec::with_capacity((size * (size * 4 + 1)) as usize);
-    for y in 0..size as usize {
+    let mut raw = Vec::with_capacity((h * (w * 4 + 1)) as usize);
+    for y in 0..h as usize {
         raw.push(0); // filter: none
-        let row = y * size as usize * 4;
-        raw.extend_from_slice(&rgba[row..row + size as usize * 4]);
+        let row = y * w as usize * 4;
+        raw.extend_from_slice(&rgba[row..row + w as usize * 4]);
     }
 
     let mut ihdr = Vec::new();
-    ihdr.extend_from_slice(&size.to_be_bytes());
-    ihdr.extend_from_slice(&size.to_be_bytes());
+    ihdr.extend_from_slice(&w.to_be_bytes());
+    ihdr.extend_from_slice(&h.to_be_bytes());
     ihdr.extend_from_slice(&[8, 6, 0, 0, 0]); // 8bit RGBA
 
     let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];

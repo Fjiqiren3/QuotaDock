@@ -85,6 +85,54 @@ pub enum SnapshotStatus {
     Failed(ProviderError),
 }
 
+/// 超过刷新间隔的多少倍就认定数据过期。
+///
+/// 取 3 是为了留出容错：调度本身有抖动，网络也可能偶尔慢一轮。
+/// 这个阈值判的是「刷新根本没在跑」，不是「这轮迟到了几秒」。
+pub const STALE_AFTER_INTERVALS: u32 = 3;
+
+/// 把放太久的 `Ok` 快照降级为 `Stale`。
+///
+/// # 为什么需要这个
+///
+/// `Stale` 原本只有一个来源：刷新执行了、失败了、回退到缓存。
+/// 那覆盖不了**刷新压根没执行**的情况——后台线程死了、系统挂起太久、
+/// 调度被卡住。这些情况下快照会一直保持 `Ok` 加一个很旧的 `fetched_at`，
+/// 于是托盘上那个数字看起来跟刚刷新出来的一模一样。
+///
+/// 这正是 §4.4 要防的：**宁可说不知道，也不能让人以为是新的**。
+/// 数据的新鲜度是时间的函数，不该只由「上次刷新走到了哪个分支」决定。
+///
+/// 时钟倒退（用户改了系统时间、虚拟机恢复快照）会算出负的年龄，
+/// 这里当作不过期——因为倒退不能证明数据旧，凭一个可疑的时钟去
+/// 标记「过期」只会误报。
+pub fn demote_stale(
+    snapshots: &[ProviderSnapshot],
+    now: DateTime<Utc>,
+    interval: Duration,
+) -> Vec<ProviderSnapshot> {
+    let max_age = i64::try_from(interval.as_secs())
+        .unwrap_or(i64::MAX)
+        .saturating_mul(i64::from(STALE_AFTER_INTERVALS));
+
+    snapshots
+        .iter()
+        .map(|s| {
+            let too_old = now.signed_duration_since(s.fetched_at).num_seconds() > max_age;
+            if too_old && s.status == SnapshotStatus::Ok {
+                ProviderSnapshot {
+                    status: SnapshotStatus::Stale {
+                        cached_at: s.fetched_at,
+                    },
+                    ..s.clone()
+                }
+            } else {
+                s.clone()
+            }
+        })
+        .collect()
+}
+
 // ---------------------------------------------------------------------------
 // 额度
 // ---------------------------------------------------------------------------
@@ -315,5 +363,95 @@ mod tests {
             !q.is_displayable(),
             "智谱未知 unit 编码时，猜一个时长比不显示更糟"
         );
+    }
+}
+
+#[cfg(test)]
+mod 过期降级 {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+    use crate::error::{ErrorCategory, ProviderError};
+
+    const INTERVAL: Duration = Duration::from_secs(900); // 15 分钟
+
+    fn 快照(status: SnapshotStatus, 秒前: i64) -> ProviderSnapshot {
+        ProviderSnapshot {
+            provider_id: ProviderId::DeepSeek,
+            site: Site::Cn,
+            fetched_at: 现在() - chrono::Duration::seconds(秒前),
+            status,
+            quotas: Vec::new(),
+            balances: Vec::new(),
+        }
+    }
+
+    fn 现在() -> DateTime<Utc> {
+        DateTime::from_timestamp(1_700_000_000, 0).unwrap()
+    }
+
+    #[test]
+    fn 刚取到的数据不动() {
+        let s = demote_stale(&[快照(SnapshotStatus::Ok, 60)], 现在(), INTERVAL);
+        assert_eq!(s[0].status, SnapshotStatus::Ok);
+    }
+
+    #[test]
+    fn 在阈值内的抖动不算过期() {
+        // 调度每分钟醒一次，实际间隔本就会比设定值多出几十秒。
+        // 略微迟到就报「缓存」是误报，用户会学会无视这个提示。
+        let s = demote_stale(&[快照(SnapshotStatus::Ok, 1000)], 现在(), INTERVAL);
+        assert_eq!(s[0].status, SnapshotStatus::Ok);
+    }
+
+    #[test]
+    fn 超过三倍间隔就降级为缓存() {
+        // 这是刷新线程死掉时唯一会说话的地方：
+        // 没有它，托盘上那个数字会一直看起来像是刚刷新的。
+        let old = 快照(SnapshotStatus::Ok, 900 * 3 + 1);
+        let s = demote_stale(std::slice::from_ref(&old), 现在(), INTERVAL);
+        assert_eq!(
+            s[0].status,
+            SnapshotStatus::Stale {
+                cached_at: old.fetched_at
+            },
+            "旧数据必须自报是缓存"
+        );
+    }
+
+    #[test]
+    fn 阈值随用户设定的间隔一起放大() {
+        // 用户把间隔设成 24 小时，那 2 小时前的数据就是正常的。
+        let 一天 = Duration::from_secs(86_400);
+        let s = demote_stale(&[快照(SnapshotStatus::Ok, 7200)], 现在(), 一天);
+        assert_eq!(s[0].status, SnapshotStatus::Ok);
+    }
+
+    #[test]
+    fn 失败状态不会被改写成缓存() {
+        // Failed 比 Stale 更严重，降级会掩盖真正的错误信息。
+        let err = ProviderError::new(ErrorCategory::Network, "error.network", "net.timeout");
+        let s = demote_stale(
+            &[快照(SnapshotStatus::Failed(err.clone()), 999_999)],
+            现在(),
+            INTERVAL,
+        );
+        assert_eq!(s[0].status, SnapshotStatus::Failed(err));
+    }
+
+    #[test]
+    fn 时钟倒退不会误判为过期() {
+        // 改系统时间、虚拟机恢复快照都会让 fetched_at 跑到未来。
+        // 倒退不能证明数据旧，据此报「过期」只是误报。
+        let s = demote_stale(&[快照(SnapshotStatus::Ok, -100_000)], 现在(), INTERVAL);
+        assert_eq!(s[0].status, SnapshotStatus::Ok);
+    }
+
+    #[test]
+    fn 不改动原始快照() {
+        // 降级只用于展示。写回缓存会把「本次真的刷新成功过」这件事抹掉。
+        let 原 = vec![快照(SnapshotStatus::Ok, 999_999)];
+        let _ = demote_stale(&原, 现在(), INTERVAL);
+        assert_eq!(原[0].status, SnapshotStatus::Ok);
     }
 }

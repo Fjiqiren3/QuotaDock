@@ -91,6 +91,8 @@ pub struct ConfigView {
     pub interval_minutes: u64,
     pub theme: String,
     pub language: String,
+    /// `percent` 或 `status_only`，见 [`quota_core::TrayDisplay`]。
+    pub tray_display: String,
     pub start_at_login: bool,
     pub proxy_mode: String,
     /// 配置文件曾损坏并已恢复默认值时，这里是备份路径，供界面提示用户。
@@ -188,6 +190,15 @@ fn to_view(s: &ProviderSnapshot) -> SnapshotView {
 // 命令
 // ---------------------------------------------------------------------------
 
+/// 立刻按当前配置重画托盘。
+///
+/// 设置一改就得能看见效果。后台循环每分钟才醒一次，等它意味着用户在设置里
+/// 换了主厂商、关掉了数字显示，托盘上却还是旧样子——看上去就像没生效，
+/// 于是再点一次。
+fn redraw_tray(app: &tauri::AppHandle) {
+    crate::update_tray(app);
+}
+
 #[tauri::command]
 pub fn get_snapshots(state: State<'_, AppState>) -> Vec<SnapshotView> {
     state.snapshots().iter().map(to_view).collect()
@@ -216,6 +227,9 @@ pub fn get_config(state: State<'_, AppState>) -> ConfigView {
         interval_minutes: c.refresh.interval().as_secs() / 60,
         theme: format!("{:?}", c.appearance.theme).to_lowercase(),
         language: format!("{:?}", c.appearance.language).to_lowercase(),
+        // 这里不用上面那个 Debug 小把戏：`StatusOnly` 会被它变成
+        // `statusonly`，和配置文件里的 `status_only` 对不上。
+        tray_display: c.appearance.tray.as_str().to_owned(),
         start_at_login: c.start_at_login,
         proxy_mode: match c.network.proxy {
             quota_core::config::ProxyMode::Environment => "environment",
@@ -230,7 +244,11 @@ pub fn get_config(state: State<'_, AppState>) -> ConfigView {
 }
 
 #[tauri::command]
-pub fn set_provider(state: State<'_, AppState>, args: SetProviderArgs) -> Result<(), String> {
+pub fn set_provider(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    args: SetProviderArgs,
+) -> Result<(), String> {
     let id = parse_provider(&args.id)?;
     let site = parse_site(&args.site)?;
 
@@ -241,7 +259,9 @@ pub fn set_provider(state: State<'_, AppState>, args: SetProviderArgs) -> Result
             p.site = site;
         }
     }
-    state.set_config(c)
+    state.set_config(c)?;
+    redraw_tray(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -255,14 +275,20 @@ pub fn reorder_providers(state: State<'_, AppState>, order: Vec<String>) -> Resu
 }
 
 #[tauri::command]
-pub fn set_primary(state: State<'_, AppState>, id: Option<String>) -> Result<(), String> {
+pub fn set_primary(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: Option<String>,
+) -> Result<(), String> {
     let mut c = state.config();
     c.primary = match id {
         Some(k) => Some(parse_provider(&k)?),
         None => None,
     };
     // set_config 会 normalize：主厂商若未启用会被自动回落。
-    state.set_config(c)
+    state.set_config(c)?;
+    redraw_tray(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -272,12 +298,28 @@ pub fn set_interval(state: State<'_, AppState>, minutes: u64) -> Result<(), Stri
     state.set_config(c)
 }
 
+/// 切换托盘图标显示什么（阶段 D 退出标准：显示模式必须能关）。
+#[tauri::command]
+pub fn set_tray_display(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    mode: String,
+) -> Result<(), String> {
+    let mode = quota_core::TrayDisplay::parse(&mode).ok_or("unknown tray display mode")?;
+    let mut c = state.config();
+    c.appearance.tray = mode;
+    state.set_config(c)?;
+    redraw_tray(&app);
+    Ok(())
+}
+
 /// 保存凭据并**立即验证**（§18.15）。
 ///
 /// 返回本次验证的结果，供设置界面当场显示。站点选错在智谱与 Kimi 上很容易
 /// 发生，等到下个刷新周期才报错时用户已经离开设置界面了。
 #[tauri::command]
 pub fn set_secret(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     id: String,
     site: String,
@@ -296,15 +338,26 @@ pub fn set_secret(
         state
             .set_secret(provider, site, secret.trim())
             .map_err(|e| e.to_string())?;
+        // 这次验证本身就是一次成功读取，留下来用——否则托盘要等到下个
+        // 刷新周期才不再显示「未配置」。
+        state.adopt(&probe);
+        redraw_tray(&app);
     }
     Ok(to_view(&probe))
 }
 
 #[tauri::command]
-pub fn delete_secret(state: State<'_, AppState>, id: String, site: String) -> Result<(), String> {
+pub fn delete_secret(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    site: String,
+) -> Result<(), String> {
     state
         .delete_secret(parse_provider(&id)?, parse_site(&site)?)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    redraw_tray(&app);
+    Ok(())
 }
 
 /// 读取**系统实际的**登录项状态，而不是配置里的意图。

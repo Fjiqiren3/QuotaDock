@@ -135,6 +135,14 @@ impl Cache {
         true
     }
 
+    /// 丢掉某厂商的缓存。
+    ///
+    /// 用户删掉凭据时调用：账号都撤了，本地不该继续留着该账号的额度数据，
+    /// 更不该在界面上接着显示（§10.4）。
+    pub fn forget(&mut self, id: ProviderId) -> bool {
+        self.providers.remove(id.as_key()).is_some()
+    }
+
     /// 读出某厂商的缓存。
     ///
     /// 返回的快照状态**一律是 `Stale`**，调用方无法把它误当成新鲜数据。

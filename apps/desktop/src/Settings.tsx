@@ -16,6 +16,7 @@ import {
   PROVIDER_NAMES,
   type ConfigView,
   type ProviderConfigView,
+  type TrayDisplay,
 } from "./api";
 
 interface Props {
@@ -235,6 +236,23 @@ function General({ config, onChanged }: { config: ConfigView; onChanged: () => v
           }}
         />
         <span className="hint">分钟（5–1440，各厂商另有最小间隔保护）</span>
+      </div>
+
+      <div className="field">
+        <span className="label">托盘图标</span>
+        <select
+          value={config.tray_display}
+          onChange={async (e) => {
+            await api.setTrayDisplay(e.target.value as TrayDisplay);
+            onChanged();
+          }}
+        >
+          <option value="percent">显示百分比数字</option>
+          <option value="status_only">只显示状态，不显示数字</option>
+        </select>
+        <span className="hint">
+          关掉数字后，刷新失败和取不到数据仍然会在图标上标出来
+        </span>
       </div>
 
       <div className="field">
