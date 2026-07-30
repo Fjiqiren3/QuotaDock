@@ -176,6 +176,34 @@ impl TrayDisplay {
     }
 }
 
+/// Windows 固定任务栏额度条的布局。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskbarStyle {
+    /// 原有的图标 + 横向血条布局。
+    #[default]
+    Bars,
+    /// 双层圆环显示 5h 与 7d 已用额度。
+    Rings,
+}
+
+impl TaskbarStyle {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Bars => "bars",
+            Self::Rings => "rings",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "bars" => Some(Self::Bars),
+            "rings" => Some(Self::Rings),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Appearance {
     #[serde(default)]
@@ -186,6 +214,9 @@ pub struct Appearance {
     /// 与本字段出现之前的行为一致，因此不需要提升 [`SCHEMA_VERSION`]。
     #[serde(default)]
     pub tray: TrayDisplay,
+    /// 旧配置没有这个字段时保留原来的横向血条。
+    #[serde(default)]
+    pub taskbar_style: TaskbarStyle,
 }
 
 /// 代理设置。
@@ -501,5 +532,21 @@ mod tests {
         let c: Config = serde_json::from_str(old).unwrap();
         assert_eq!(c.appearance.tray, TrayDisplay::Percent);
         assert_eq!(c.appearance.theme, Theme::Dark);
+    }
+
+    #[test]
+    fn 旧配置没有任务栏样式字段时保留横向血条() {
+        let old = r#"{"schema_version":1,"appearance":{"theme":"dark","language":"zh"}}"#;
+        let c: Config = serde_json::from_str(old).unwrap();
+        assert_eq!(c.appearance.taskbar_style, TaskbarStyle::Bars);
+    }
+
+    #[test]
+    fn 任务栏样式字符串与序列化一致() {
+        for style in [TaskbarStyle::Bars, TaskbarStyle::Rings] {
+            let json = serde_json::to_string(&style).unwrap();
+            assert_eq!(json, format!("\"{}\"", style.as_str()));
+            assert_eq!(TaskbarStyle::parse(style.as_str()), Some(style));
+        }
     }
 }

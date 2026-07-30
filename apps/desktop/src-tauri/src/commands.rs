@@ -19,7 +19,7 @@ use quota_core::{
     diagnostics, i18n, Environment, ProviderId, ProviderSnapshot, Site, SnapshotStatus,
 };
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{Manager, State};
 
 use crate::state::AppState;
 
@@ -93,6 +93,8 @@ pub struct ConfigView {
     pub language: String,
     /// `percent` 或 `status_only`，见 [`quota_core::TrayDisplay`]。
     pub tray_display: String,
+    /// `bars` 或 `rings`，见 [`quota_core::TaskbarStyle`]。
+    pub taskbar_style: String,
     pub start_at_login: bool,
     pub proxy_mode: String,
     /// 配置文件曾损坏并已恢复默认值时，这里是备份路径，供界面提示用户。
@@ -199,6 +201,10 @@ fn redraw_tray(app: &tauri::AppHandle) {
     crate::update_tray(app);
 }
 
+fn should_refresh_after_provider_change(was_enabled: bool, enabled: bool) -> bool {
+    !was_enabled && enabled
+}
+
 #[tauri::command]
 pub fn get_snapshots(state: State<'_, AppState>) -> Vec<SnapshotView> {
     state.snapshots().iter().map(to_view).collect()
@@ -230,6 +236,7 @@ pub fn get_config(state: State<'_, AppState>) -> ConfigView {
         // 这里不用上面那个 Debug 小把戏：`StatusOnly` 会被它变成
         // `statusonly`，和配置文件里的 `status_only` 对不上。
         tray_display: c.appearance.tray.as_str().to_owned(),
+        taskbar_style: c.appearance.taskbar_style.as_str().to_owned(),
         start_at_login: c.start_at_login,
         proxy_mode: match c.network.proxy {
             quota_core::config::ProxyMode::Environment => "environment",
@@ -253,6 +260,7 @@ pub fn set_provider(
     let site = parse_site(&args.site)?;
 
     let mut c = state.config();
+    let was_enabled = c.get(id).is_some_and(|provider| provider.enabled);
     for p in &mut c.providers {
         if p.id == id {
             p.enabled = args.enabled;
@@ -261,6 +269,16 @@ pub fn set_provider(
     }
     state.set_config(c)?;
     redraw_tray(&app);
+    #[cfg(target_os = "windows")]
+    crate::taskbar::sync(&app);
+    if should_refresh_after_provider_change(was_enabled, args.enabled) {
+        // 厂商请求不能阻塞设置窗口；固定栏每秒读取本地快照，刷新完成后会
+        // 自动显示结果。
+        std::thread::spawn(move || {
+            let _ = app.state::<AppState>().refresh();
+            redraw_tray(&app);
+        });
+    }
     Ok(())
 }
 
@@ -310,6 +328,21 @@ pub fn set_tray_display(
     c.appearance.tray = mode;
     state.set_config(c)?;
     redraw_tray(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_taskbar_style(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    style: String,
+) -> Result<(), String> {
+    let style = quota_core::TaskbarStyle::parse(&style).ok_or("unknown taskbar style")?;
+    let mut c = state.config();
+    c.appearance.taskbar_style = style;
+    state.set_config(c)?;
+    #[cfg(target_os = "windows")]
+    crate::taskbar::sync(&app);
     Ok(())
 }
 
@@ -540,5 +573,13 @@ mod tests {
         }
         assert!(parse_provider("nope").is_err());
         assert!(parse_site("nope").is_err());
+    }
+
+    #[test]
+    fn 只在厂商从关闭变为启用时立即刷新() {
+        assert!(should_refresh_after_provider_change(false, true));
+        assert!(!should_refresh_after_provider_change(true, true));
+        assert!(!should_refresh_after_provider_change(true, false));
+        assert!(!should_refresh_after_provider_change(false, false));
     }
 }

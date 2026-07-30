@@ -24,7 +24,7 @@ pub mod storage;
 pub mod summary;
 
 pub use cache::Cache;
-pub use config::{Config, ProviderConfig, TrayDisplay};
+pub use config::{Config, ProviderConfig, TaskbarStyle, TrayDisplay};
 pub use diagnostics::Environment;
 pub use error::{ErrorCategory, ProviderError};
 pub use i18n::keys;

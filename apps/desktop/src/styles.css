@@ -120,3 +120,176 @@ footer {
 .result.ok { color: var(--ok); }
 .result.failed { color: var(--danger); }
 .result .sub { color: var(--muted); }
+
+/* Windows 任务栏固定额度条。窗口本身无边框，因此根元素必须吃满整个画布。 */
+body:has(.taskbar-strip) {
+  overflow: hidden;
+  background: transparent;
+}
+.taskbar-strip {
+  display: flex;
+  align-items: stretch;
+  width: 100vw;
+  height: 100vh;
+  padding: 3px 5px;
+  color: #fff;
+  background: transparent;
+  font: 12px/1 "Segoe UI", "Microsoft YaHei", sans-serif;
+  user-select: none;
+}
+.taskbar-provider {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 0 10px;
+  border-left: 2px solid rgba(255, 255, 255, .9);
+}
+.taskbar-provider:first-child {
+  padding-left: 2px;
+  border-left: 0;
+}
+.taskbar-provider-kimi_code,
+.taskbar-provider-zhipu {
+  flex: 1 1 128px;
+}
+.taskbar-provider-deepseek {
+  flex: 0 0 100px;
+}
+.taskbar-provider-icon {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-right: 6px;
+  border-radius: 5px;
+  object-fit: cover;
+}
+.taskbar-provider-values {
+  flex: 1;
+  min-width: 0;
+}
+.taskbar-quota-line {
+  display: grid;
+  grid-template-columns: 20px minmax(28px, 1fr) 34px;
+  align-items: center;
+  gap: 4px;
+  height: 16px;
+}
+.taskbar-label,
+.taskbar-value,
+.taskbar-balance-value {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.taskbar-bar {
+  height: 4px;
+  overflow: hidden;
+  background: #596b79;
+}
+.taskbar-bar-fill {
+  display: block;
+  height: 100%;
+}
+.taskbar-value {
+  text-align: right;
+}
+.taskbar-balance-title,
+.taskbar-balance-value {
+  height: 16px;
+  line-height: 16px;
+}
+.taskbar-balance-value {
+  font-weight: 600;
+}
+.taskbar-empty {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  color: #d4d9de;
+}
+
+/* 可选的双层圆环样式；原有血条规则保持不变。 */
+.taskbar-style-rings .taskbar-provider {
+  position: relative;
+  padding-right: 2px;
+  padding-left: 6px;
+  border-left: 0;
+}
+.taskbar-style-rings .taskbar-provider:first-child {
+  padding-left: 1px;
+}
+.taskbar-style-rings .taskbar-provider:not(:first-child)::before {
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 0;
+  width: 2px;
+  background: rgba(255, 255, 255, .9);
+  content: "";
+}
+.taskbar-style-rings .taskbar-provider-kimi_code,
+.taskbar-style-rings .taskbar-provider-zhipu {
+  flex: 0 0 115px;
+}
+.taskbar-style-rings .taskbar-provider-deepseek {
+  flex: 0 0 104px;
+}
+.taskbar-style-rings .taskbar-ring-icon {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-right: 4px;
+}
+.taskbar-style-rings .taskbar-rings {
+  position: absolute;
+  inset: 0;
+  width: 36px;
+  height: 36px;
+  overflow: visible;
+  transform: rotate(-90deg);
+}
+.taskbar-style-rings .taskbar-ring-track,
+.taskbar-style-rings .taskbar-ring-progress {
+  fill: none;
+  stroke-width: 2.4;
+}
+.taskbar-style-rings .taskbar-ring-track {
+  stroke: #526474;
+}
+.taskbar-style-rings .taskbar-ring-progress {
+  stroke-linecap: round;
+}
+.taskbar-style-rings .taskbar-ring-icon .taskbar-provider-icon {
+  width: 19px;
+  height: 19px;
+  margin: 0;
+  border-radius: 4px;
+}
+.taskbar-style-rings .taskbar-ring-icon.is-balance {
+  width: 31px;
+  height: 31px;
+  margin-right: 4px;
+  border: 2px solid rgba(86, 115, 255, .22);
+  border-radius: 50%;
+}
+.taskbar-style-rings .taskbar-ring-quota-line {
+  display: grid;
+  grid-template-columns: 11px 16px max-content 36px;
+  align-items: center;
+  gap: 0;
+  height: 16px;
+}
+.taskbar-style-rings .taskbar-ring-colon {
+  padding-right: .1em;
+  text-align: center;
+}
+.taskbar-style-rings .taskbar-ring-quota-line .taskbar-value {
+  text-align: left;
+}
+.taskbar-style-rings .taskbar-ring-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}

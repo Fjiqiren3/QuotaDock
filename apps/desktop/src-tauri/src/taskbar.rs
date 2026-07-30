@@ -1,0 +1,282 @@
+//! Windows 固定任务栏额度条。
+//!
+//! 这不是通知区域图标：Windows 会自动折叠通知图标，应用无法可靠阻止。
+//! 因此使用一个不激活、无边框、置顶的小窗口，放在通知区域左侧。
+
+use quota_core::{Config, ProviderId, TaskbarStyle};
+use std::time::Duration;
+use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindowBuilder};
+use windows::{
+    core::w,
+    Win32::{
+        Foundation::{HWND, RECT},
+        UI::WindowsAndMessaging::{
+            FindWindowExW, FindWindowW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect,
+            SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT, GWL_EXSTYLE, HWND_TOPMOST,
+            SWP_NOACTIVATE, SWP_SHOWWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        },
+    },
+};
+
+use crate::state::AppState;
+
+pub const WINDOW_LABEL: &str = "taskbar";
+const HEIGHT: f64 = 40.0;
+const GAP: i32 = 6;
+const HORIZONTAL_PADDING: f64 = 10.0;
+const QUOTA_COLUMN_WIDTH: f64 = 134.0;
+const BALANCE_COLUMN_WIDTH: f64 = 108.0;
+const RING_QUOTA_COLUMN_WIDTH: f64 = 115.0;
+const RING_BALANCE_COLUMN_WIDTH: f64 = 104.0;
+
+pub fn create<R: Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<()> {
+    let width = width_for(&app.state::<AppState>().config());
+    let scale = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|monitor| monitor.scale_factor())
+        .unwrap_or(1.0);
+    let initial_position =
+        unsafe { taskbar_position((width * scale) as i32, (HEIGHT * scale) as i32) };
+
+    let mut builder = WebviewWindowBuilder::new(
+        app,
+        WINDOW_LABEL,
+        WebviewUrl::App("index.html?view=taskbar".into()),
+    )
+    .title("QuotaDock Status")
+    .inner_size(width, HEIGHT)
+    .resizable(false)
+    .maximizable(false)
+    .minimizable(false)
+    .closable(false)
+    .decorations(false)
+    // 先隐藏创建，等 apply_layout 建立 taskbar owner 后再由
+    // SWP_SHOWWINDOW 一次性显示，避免启动瞬间被 Explorer 压住。
+    .visible(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .focusable(false)
+    .shadow(false)
+    .transparent(true)
+    // 构造完成时 Tauri 还会应用一次初始位置；过早调用 SetWindowPos 会被
+    // 覆盖回系统默认的 (104, 104)。页面加载完成后再定位，位置才会稳定。
+    .on_page_load(|window, _| sync(window.app_handle()));
+
+    // 初始位置必须同时交给 Tauri；否则 WebView 初始化会把 Win32 设置过的
+    // 坐标覆盖成系统级联窗口位置。position() 再负责加载后的精确校准。
+    if let Some((_, x, y)) = initial_position {
+        builder = builder.position(x as f64 / scale, y as f64 / scale);
+    }
+    let window = builder.build()?;
+    // 拥有关系必须在原生窗口创建后立即建立；只依赖 page-load 回调时，
+    // WebView2 命中缓存可能不会在验收窗口内及时触发回调。
+    apply_layout(&window, width);
+    spawn_z_order_guard(app.clone());
+    Ok(())
+}
+
+/// 厂商勾选变化后同步窗口宽度，并重新贴到通知区域左侧。
+pub fn sync<R: Runtime>(app: &tauri::AppHandle<R>) {
+    let Some(window) = app.get_webview_window(WINDOW_LABEL) else {
+        return;
+    };
+    apply_layout(&window, width_for(&app.state::<AppState>().config()));
+}
+
+fn width_for(config: &Config) -> f64 {
+    let rings = config.appearance.taskbar_style == TaskbarStyle::Rings;
+    let columns: f64 = config
+        .enabled()
+        .map(|provider| match provider.id {
+            ProviderId::DeepSeek if rings => RING_BALANCE_COLUMN_WIDTH,
+            ProviderId::DeepSeek => BALANCE_COLUMN_WIDTH,
+            ProviderId::KimiCode | ProviderId::Zhipu if rings => RING_QUOTA_COLUMN_WIDTH,
+            ProviderId::KimiCode | ProviderId::Zhipu => QUOTA_COLUMN_WIDTH,
+        })
+        .sum();
+    // 没启用厂商时仍留一条能看懂的设置提示。
+    if columns == 0.0 {
+        250.0
+    } else {
+        columns + HORIZONTAL_PADDING
+    }
+}
+
+fn apply_layout<R: Runtime>(window: &tauri::WebviewWindow<R>, width: f64) {
+    let Ok(hwnd) = window.hwnd() else {
+        return;
+    };
+    let scale = window
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|monitor| monitor.scale_factor())
+        .unwrap_or(1.0);
+    let physical_width = (width * scale) as i32;
+    let physical_height = (HEIGHT * scale) as i32;
+
+    // SAFETY: HWND comes from the live Tauri window. Shell handles are checked by
+    // windows-rs and every call is allowed to fail without compromising startup.
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        SetWindowLongPtrW(
+            hwnd,
+            GWL_EXSTYLE,
+            style | (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW).0 as isize,
+        );
+
+        if let Some((taskbar, x, y)) = taskbar_position(physical_width, physical_height) {
+            // Owned top-level windows stay above their owner. This is the key
+            // difference from merely using HWND_TOPMOST: clicking Explorer's
+            // taskbar may reorder two unrelated topmost windows.
+            SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, taskbar.0 as isize);
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                x,
+                y,
+                physical_width,
+                physical_height,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+        }
+    }
+}
+
+/// 切换到 Codex 等前台应用时，Explorer 偶尔会把任务栏附近的外部顶层窗口
+/// 排到任务栏后面。窗口仍是 visible，点击任务栏后才随 owner 一起回来。
+///
+/// 这里只观察前台句柄变化，不持续调用 `SetWindowPos`。真全屏窗口覆盖整个
+/// 任务栏时也不恢复，避免把额度条压到游戏或视频上。
+fn spawn_z_order_guard<R: Runtime>(app: AppHandle<R>) {
+    std::thread::spawn(move || {
+        let mut last_foreground = unsafe { hwnd_value(GetForegroundWindow()) };
+        loop {
+            std::thread::sleep(Duration::from_millis(150));
+            let foreground = unsafe { GetForegroundWindow() };
+            let current_foreground = hwnd_value(foreground);
+            let covers_taskbar = unsafe { foreground_covers_taskbar(foreground) };
+
+            if should_reassert_for_foreground_change(
+                last_foreground,
+                current_foreground,
+                covers_taskbar,
+            ) {
+                // 给新前台窗口一点时间完成自己的 Z 顺序调整，再把额度条恢复到
+                // 任务栏上方；SWP_NOACTIVATE 保证不会抢回键盘焦点。
+                std::thread::sleep(Duration::from_millis(80));
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || sync(&handle));
+            }
+            last_foreground = current_foreground;
+        }
+    });
+}
+
+fn should_reassert_for_foreground_change(
+    last_foreground: isize,
+    current_foreground: isize,
+    foreground_covers_taskbar: bool,
+) -> bool {
+    current_foreground != 0 && current_foreground != last_foreground && !foreground_covers_taskbar
+}
+
+fn hwnd_value(hwnd: HWND) -> isize {
+    hwnd.0 as isize
+}
+
+unsafe fn foreground_covers_taskbar(foreground: HWND) -> bool {
+    if hwnd_value(foreground) == 0 {
+        return false;
+    }
+    let Ok(taskbar) = FindWindowW(w!("Shell_TrayWnd"), None) else {
+        return false;
+    };
+    let mut foreground_rect = RECT::default();
+    let mut taskbar_rect = RECT::default();
+    if GetWindowRect(foreground, &mut foreground_rect).is_err()
+        || GetWindowRect(taskbar, &mut taskbar_rect).is_err()
+    {
+        return false;
+    }
+    foreground_rect.left <= taskbar_rect.left
+        && foreground_rect.top <= taskbar_rect.top
+        && foreground_rect.right >= taskbar_rect.right
+        && foreground_rect.bottom >= taskbar_rect.bottom
+}
+
+unsafe fn taskbar_position(width: i32, height: i32) -> Option<(HWND, i32, i32)> {
+    let taskbar = FindWindowW(w!("Shell_TrayWnd"), None).ok()?;
+    let mut taskbar_rect = RECT::default();
+    GetWindowRect(taskbar, &mut taskbar_rect).ok()?;
+
+    let tray = FindWindowExW(Some(taskbar), None, w!("TrayNotifyWnd"), None).ok();
+    let mut tray_rect = RECT::default();
+    let has_tray = tray
+        .and_then(|handle| GetWindowRect(handle, &mut tray_rect).ok())
+        .is_some();
+
+    let taskbar_width = taskbar_rect.right - taskbar_rect.left;
+    let taskbar_height = taskbar_rect.bottom - taskbar_rect.top;
+    if taskbar_width >= taskbar_height {
+        let right_edge = if has_tray {
+            tray_rect.left
+        } else {
+            taskbar_rect.right
+        };
+        Some((
+            taskbar,
+            (right_edge - width - GAP).max(taskbar_rect.left),
+            taskbar_rect.top + (taskbar_height - height).max(0) / 2,
+        ))
+    } else {
+        let bottom_edge = if has_tray {
+            tray_rect.top
+        } else {
+            taskbar_rect.bottom
+        };
+        Some((
+            taskbar,
+            taskbar_rect.left + (taskbar_width - width).max(0) / 2,
+            (bottom_edge - height - GAP).max(taskbar_rect.top),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 前台窗口切换后恢复任务栏额度条层级() {
+        assert!(should_reassert_for_foreground_change(10, 20, false));
+    }
+
+    #[test]
+    fn 前台窗口没有变化时不重复调整层级() {
+        assert!(!should_reassert_for_foreground_change(20, 20, false));
+    }
+
+    #[test]
+    fn 真全屏窗口覆盖任务栏时不把额度条压到它上面() {
+        assert!(!should_reassert_for_foreground_change(10, 20, true));
+    }
+
+    #[test]
+    fn 三家厂商的环形布局比血条布局更紧凑() {
+        let mut config = Config::default();
+        for provider in &mut config.providers {
+            provider.enabled = true;
+        }
+
+        config.appearance.taskbar_style = TaskbarStyle::Bars;
+        let bars_width = width_for(&config);
+        config.appearance.taskbar_style = TaskbarStyle::Rings;
+        let rings_width = width_for(&config);
+
+        assert!(rings_width < bars_width);
+        assert!(rings_width <= 344.0);
+    }
+}

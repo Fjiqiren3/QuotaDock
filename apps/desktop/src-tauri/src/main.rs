@@ -3,10 +3,10 @@
 //! 目标平台 **Windows 与 macOS**（Linux 桌面应用已移出 1.0，见
 //! PROJECT_PLAN.md §18.13；但 Linux 仍是开发平台，本程序在 WSL 上能跑）。
 //!
-//! # 托盘优先
+//! # Windows 固定额度条
 //!
-//! 启动时**不创建窗口**（`tauri.conf.json` 里 `windows: []`），与 §4.1 一致：
-//! 常驻的是托盘，窗口按需出现、关闭即销毁。
+//! Windows 启动时创建一个贴靠任务栏的无边框额度条；通知区域图标保留为
+//! 设置、刷新和退出入口。详情窗与设置窗仍按需出现、关闭即销毁。
 //!
 //! 关窗走 `destroy()` 而不是 `hide()` —— 这条约束由阶段 B.5 的测量确立
 //! （§8.3），`hide()` 会把 WebView 留在内存里。
@@ -33,6 +33,8 @@ compile_error!(
 
 mod commands;
 mod state;
+#[cfg(target_os = "windows")]
+mod taskbar;
 mod tray;
 
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -81,6 +83,7 @@ fn main() {
             commands::set_primary,
             commands::set_interval,
             commands::set_tray_display,
+            commands::set_taskbar_style,
             commands::get_autostart,
             commands::set_autostart,
             commands::set_secret,
@@ -111,6 +114,8 @@ fn main() {
             app.manage(AppState::load(paths, secret_store()));
             reconcile_autostart(app.handle());
             build_tray(app.handle())?;
+            #[cfg(target_os = "windows")]
+            taskbar::create(app.handle())?;
             // 这里是主线程，可以直接问显示器。第一张图标就得是对的尺寸，
             // 否则启动瞬间会看到一张糊的。
             refresh_icon_size(app.handle());
@@ -121,12 +126,9 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("构建 Tauri 应用失败")
-        .run(|_app, event| {
-            // 关掉最后一个窗口不退出应用——托盘工具的常驻形态。
-            if let tauri::RunEvent::ExitRequested { api, .. } = event {
-                api.prevent_exit();
-            }
-        });
+        // 固定栏窗口常驻，因此销毁详情/设置窗不会触发应用退出。这里不能再
+        // prevent_exit，否则托盘菜单显式调用 app.exit(0) 也会被一起拦截。
+        .run(|_, _| {});
 }
 
 /// 选择凭据后端。
@@ -346,14 +348,13 @@ fn show_detail<R: Runtime>(app: &AppHandle<R>) {
 /// 不该在这里重新实现一遍。
 fn spawn_refresh_loop<R: Runtime>(app: AppHandle<R>) {
     std::thread::spawn(move || {
-        // 启动后短延迟，避免与系统登录时的其它进程竞争网络（§11）。
-        std::thread::sleep(schedule::STARTUP_DELAY);
-
         let mut state_map: std::collections::BTreeMap<
             quota_core::ProviderId,
             schedule::RefreshState,
         > = Default::default();
 
+        // 第一轮立即执行：用户打开软件就是为了看当前额度，不能先显示几秒旧值。
+        // 网络请求仍在本线程，不阻塞窗口创建和任务栏显示。
         loop {
             // 一轮里任何地方 panic 都不能让这个线程停下。
             //

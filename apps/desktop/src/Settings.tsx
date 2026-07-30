@@ -16,6 +16,7 @@ import {
   PROVIDER_NAMES,
   type ConfigView,
   type ProviderConfigView,
+  type TaskbarStyle,
   type TrayDisplay,
 } from "./api";
 
@@ -253,6 +254,21 @@ function General({ config, onChanged }: { config: ConfigView; onChanged: () => v
         <span className="hint">
           关掉数字后，刷新失败和取不到数据仍然会在图标上标出来
         </span>
+      </div>
+
+      <div className="field">
+        <span className="label">任务栏样式</span>
+        <select
+          value={config.taskbar_style}
+          onChange={async (e) => {
+            await api.setTaskbarStyle(e.target.value as TaskbarStyle);
+            onChanged();
+          }}
+        >
+          <option value="bars">横向血条</option>
+          <option value="rings">双层圆环</option>
+        </select>
+        <span className="hint">切换后立即更新固定在任务栏上的额度显示</span>
       </div>
 
       <div className="field">

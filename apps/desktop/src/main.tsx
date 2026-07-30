@@ -10,11 +10,16 @@ import { createRoot } from "react-dom/client";
 import { api } from "./api";
 import { Detail } from "./Detail";
 import { Settings } from "./Settings";
+import { TaskbarStrip } from "./TaskbarStrip";
 import "./styles.css";
 
 function App() {
-  const [messages, setMessages] = useState<Record<string, string> | null>(null);
   const view = new URLSearchParams(location.search).get("view") ?? "detail";
+  return view === "taskbar" ? <TaskbarStrip /> : <Dialog view={view} />;
+}
+
+function Dialog({ view }: { view: string }) {
+  const [messages, setMessages] = useState<Record<string, string> | null>(null);
 
   // 文案一次性取回，避免每条往返一次 IPC。
   useEffect(() => {
