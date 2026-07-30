@@ -49,7 +49,9 @@ public class QdWin {
       if (pid == targetPid && IsWindowVisible(h)) {
         var c = new StringBuilder(256); GetClassNameW(h, c, 256);
         var t = new StringBuilder(256); GetWindowTextW(h, t, 256);
-        if (c.ToString() == "Tauri Window" && t.ToString().Contains(title)) { found = h; return false; }
+        var windowClass = c.ToString();
+        if ((windowClass == "Tauri Window" || windowClass == "QuotaDock.NativeTaskbar")
+            && t.ToString().Contains(title)) { found = h; return false; }
       }
       return true;
     }, IntPtr.Zero);

@@ -32,6 +32,8 @@ compile_error!(
 );
 
 mod commands;
+#[cfg(target_os = "windows")]
+mod native_taskbar;
 mod state;
 #[cfg(target_os = "windows")]
 mod taskbar;
@@ -262,6 +264,11 @@ fn refresh_icon_size<R: Runtime>(app: &AppHandle<R>) {
 /// 图标是**动态渲染**的：Windows 通知区域只能放图标，没有文字位（§5.1.1），
 /// 所以数字必须画进位图里。macOS 菜单栏支持文字，额外设置标题。
 fn update_tray<R: Runtime>(app: &AppHandle<R>) {
+    #[cfg(target_os = "windows")]
+    {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || taskbar::sync(&handle));
+    }
     let Some(tray) = app.tray_by_id("main") else {
         return;
     };

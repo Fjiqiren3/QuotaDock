@@ -2662,6 +2662,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-autostart",
  "windows",
+ "windows-numerics",
 ]
 
 [[package]]

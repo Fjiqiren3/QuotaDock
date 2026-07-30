@@ -211,8 +211,13 @@ pub fn get_snapshots(state: State<'_, AppState>) -> Vec<SnapshotView> {
 }
 
 #[tauri::command]
-pub fn refresh_now(state: State<'_, AppState>) -> Result<Vec<SnapshotView>, String> {
-    state.refresh().map(|v| v.iter().map(to_view).collect())
+pub fn refresh_now(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<SnapshotView>, String> {
+    let snapshots = state.refresh()?;
+    crate::update_tray(&app);
+    Ok(snapshots.iter().map(to_view).collect())
 }
 
 #[tauri::command]

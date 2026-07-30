@@ -29,7 +29,32 @@ const BALANCE_COLUMN_WIDTH: f64 = 108.0;
 const RING_QUOTA_COLUMN_WIDTH: f64 = 115.0;
 const RING_BALANCE_COLUMN_WIDTH: f64 = 104.0;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RendererMode {
+    Native,
+    WebView,
+}
+
+fn renderer_mode(value: Option<&str>) -> RendererMode {
+    if value.is_some_and(|value| value.eq_ignore_ascii_case("webview")) {
+        RendererMode::WebView
+    } else {
+        RendererMode::Native
+    }
+}
+
 pub fn create<R: Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<()> {
+    if renderer_mode(std::env::var("QUOTADOCK_TASKBAR_RENDERER").ok().as_deref())
+        == RendererMode::Native
+    {
+        crate::native_taskbar::create(app)?;
+        spawn_z_order_guard(app.clone());
+        return Ok(());
+    }
+    create_webview(app)
+}
+
+fn create_webview<R: Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<()> {
     let width = width_for(&app.state::<AppState>().config());
     let scale = app
         .primary_monitor()
@@ -79,6 +104,14 @@ pub fn create<R: Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<()> {
 
 /// 厂商勾选变化后同步窗口宽度，并重新贴到通知区域左侧。
 pub fn sync<R: Runtime>(app: &tauri::AppHandle<R>) {
+    if crate::native_taskbar::is_created() {
+        crate::native_taskbar::sync(app);
+        return;
+    }
+    sync_webview(app);
+}
+
+fn sync_webview<R: Runtime>(app: &tauri::AppHandle<R>) {
     let Some(window) = app.get_webview_window(WINDOW_LABEL) else {
         return;
     };
@@ -102,6 +135,31 @@ fn width_for(config: &Config) -> f64 {
     } else {
         columns + HORIZONTAL_PADDING
     }
+}
+
+pub(crate) fn column_width(style: TaskbarStyle, provider: ProviderId) -> f64 {
+    match (style, provider) {
+        (TaskbarStyle::Rings, ProviderId::DeepSeek) => RING_BALANCE_COLUMN_WIDTH,
+        (TaskbarStyle::Rings, ProviderId::KimiCode | ProviderId::Zhipu) => RING_QUOTA_COLUMN_WIDTH,
+        (TaskbarStyle::Bars, ProviderId::DeepSeek) => BALANCE_COLUMN_WIDTH,
+        (TaskbarStyle::Bars, ProviderId::KimiCode | ProviderId::Zhipu) => QUOTA_COLUMN_WIDTH,
+    }
+}
+
+pub(crate) fn physical_width<R: Runtime>(app: &AppHandle<R>, config: &Config) -> i32 {
+    (width_for(config) * scale_factor(app)) as i32
+}
+
+pub(crate) fn physical_height<R: Runtime>(app: &AppHandle<R>) -> i32 {
+    (HEIGHT * scale_factor(app)) as i32
+}
+
+fn scale_factor<R: Runtime>(app: &AppHandle<R>) -> f64 {
+    app.primary_monitor()
+        .ok()
+        .flatten()
+        .map(|monitor| monitor.scale_factor())
+        .unwrap_or(1.0)
 }
 
 fn apply_layout<R: Runtime>(window: &tauri::WebviewWindow<R>, width: f64) {
@@ -207,7 +265,7 @@ unsafe fn foreground_covers_taskbar(foreground: HWND) -> bool {
         && foreground_rect.bottom >= taskbar_rect.bottom
 }
 
-unsafe fn taskbar_position(width: i32, height: i32) -> Option<(HWND, i32, i32)> {
+pub(crate) unsafe fn taskbar_position(width: i32, height: i32) -> Option<(HWND, i32, i32)> {
     let taskbar = FindWindowW(w!("Shell_TrayWnd"), None).ok()?;
     let mut taskbar_rect = RECT::default();
     GetWindowRect(taskbar, &mut taskbar_rect).ok()?;
@@ -248,6 +306,16 @@ unsafe fn taskbar_position(width: i32, height: i32) -> Option<(HWND, i32, i32)> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 默认使用原生任务栏渲染器并允许显式回退_webview() {
+        assert_eq!(renderer_mode(None), RendererMode::Native);
+        assert_eq!(
+            renderer_mode(Some("webview")),
+            RendererMode::WebView,
+            "保留旧实现作为验收失败时的应急回退"
+        );
+    }
 
     #[test]
     fn 前台窗口切换后恢复任务栏额度条层级() {
