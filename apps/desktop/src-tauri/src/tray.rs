@@ -164,6 +164,11 @@ const TRACK: Rgb = [0x9a, 0x9a, 0x9a];
 
 /// 画出图标，返回 `size × size` 的 RGBA 像素。
 pub fn render(summary: &Summary, size: u32, mode: TrayDisplay) -> Vec<u8> {
+    debug_assert_ne!(
+        mode,
+        TrayDisplay::AppIcon,
+        "软件图标由桌面外壳直接使用打包资源"
+    );
     let g = Geometry::new(size);
     let mut px = vec![0u8; g.size * g.size * 4];
     let (ring_color, glyph_color) = colors(summary.state);
@@ -175,7 +180,7 @@ pub fn render(summary: &Summary, size: u32, mode: TrayDisplay) -> Vec<u8> {
     // 它只是状态的载体。
     let fraction = match mode {
         TrayDisplay::Percent => summary.used_percent.map(|p| p as f32 / 100.0),
-        TrayDisplay::StatusOnly => Some(1.0),
+        TrayDisplay::AppIcon | TrayDisplay::StatusOnly => Some(1.0),
     };
 
     for y in 0..g.size {

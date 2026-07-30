@@ -55,7 +55,7 @@ export interface ProviderConfigView {
 }
 
 /** 托盘图标显示什么。与 `quota_core::TrayDisplay` 的 serde 表示一致。 */
-export type TrayDisplay = "percent" | "status_only";
+export type TrayDisplay = "app_icon" | "percent" | "status_only";
 export type TaskbarStyle = "bars" | "rings";
 
 export interface ConfigView {

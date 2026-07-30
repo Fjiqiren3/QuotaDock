@@ -91,7 +91,7 @@ pub struct ConfigView {
     pub interval_minutes: u64,
     pub theme: String,
     pub language: String,
-    /// `percent` 或 `status_only`，见 [`quota_core::TrayDisplay`]。
+    /// `app_icon`、`percent` 或 `status_only`，见 [`quota_core::TrayDisplay`]。
     pub tray_display: String,
     /// `bars` 或 `rings`，见 [`quota_core::TaskbarStyle`]。
     pub taskbar_style: String,

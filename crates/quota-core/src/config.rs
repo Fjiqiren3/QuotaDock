@@ -142,8 +142,10 @@ pub enum Language {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TrayDisplay {
-    /// 环形进度 + 十位数字。
+    /// 使用应用自身的 QuotaDock 图标。
     #[default]
+    AppIcon,
+    /// 环形进度 + 十位数字。
     Percent,
     /// 只有状态色，不含任何读数。
     ///
@@ -162,6 +164,7 @@ impl TrayDisplay {
     /// `status_only` 对不上。这里写死。
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::AppIcon => "app_icon",
             Self::Percent => "percent",
             Self::StatusOnly => "status_only",
         }
@@ -169,6 +172,7 @@ impl TrayDisplay {
 
     pub fn parse(s: &str) -> Option<Self> {
         match s {
+            "app_icon" => Some(Self::AppIcon),
             "percent" => Some(Self::Percent),
             "status_only" => Some(Self::StatusOnly),
             _ => None,
@@ -210,8 +214,7 @@ pub struct Appearance {
     pub theme: Theme,
     #[serde(default)]
     pub language: Language,
-    /// 旧配置没有这个字段，`default` 让它落到 [`TrayDisplay::Percent`]，
-    /// 与本字段出现之前的行为一致，因此不需要提升 [`SCHEMA_VERSION`]。
+    /// 没有这个字段时使用软件图标；Windows 新安装默认不在通知区域展示额度。
     #[serde(default)]
     pub tray: TrayDisplay,
     /// 旧配置没有这个字段时保留原来的横向血条。
@@ -517,7 +520,11 @@ mod tests {
     fn 托盘显示模式的字符串与序列化一致() {
         // as_str 是手写的，serde 是派生的，两者说的必须是同一个词——
         // 不一致的话「设置里选了仅状态图标，重启后又变回数字」。
-        for mode in [TrayDisplay::Percent, TrayDisplay::StatusOnly] {
+        for mode in [
+            TrayDisplay::AppIcon,
+            TrayDisplay::Percent,
+            TrayDisplay::StatusOnly,
+        ] {
             let json = serde_json::to_string(&mode).unwrap();
             assert_eq!(json, format!("\"{}\"", mode.as_str()));
             assert_eq!(TrayDisplay::parse(mode.as_str()), Some(mode));
@@ -526,11 +533,11 @@ mod tests {
     }
 
     #[test]
-    fn 旧配置没有托盘显示字段时落到默认的百分比() {
-        // 加字段不得改变已有用户看到的东西，因此这里也不提升 schema_version。
+    fn 旧配置没有托盘显示字段时落到默认的软件图标() {
+        // Windows 默认展示品牌图标；需要额度数字的用户可在设置里重新选择。
         let old = r#"{"schema_version":1,"appearance":{"theme":"dark","language":"zh"}}"#;
         let c: Config = serde_json::from_str(old).unwrap();
-        assert_eq!(c.appearance.tray, TrayDisplay::Percent);
+        assert_eq!(c.appearance.tray, TrayDisplay::AppIcon);
         assert_eq!(c.appearance.theme, Theme::Dark);
     }
 

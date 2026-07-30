@@ -248,6 +248,7 @@ function General({ config, onChanged }: { config: ConfigView; onChanged: () => v
             onChanged();
           }}
         >
+          <option value="app_icon">软件图标（默认）</option>
           <option value="percent">显示百分比数字</option>
           <option value="status_only">只显示状态，不显示数字</option>
         </select>

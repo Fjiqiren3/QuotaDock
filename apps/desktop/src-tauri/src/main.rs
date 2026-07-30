@@ -55,6 +55,15 @@ use state::{AppState, Paths};
 
 const DETAIL_WINDOW: &str = "detail";
 const SETTINGS_WINDOW: &str = "settings";
+const APP_TRAY_ICON_SIZE: u32 = 32;
+
+fn app_tray_icon() -> Image<'static> {
+    Image::new(
+        include_bytes!("../icons/tray-icon-32.rgba"),
+        APP_TRAY_ICON_SIZE,
+        APP_TRAY_ICON_SIZE,
+    )
+}
 
 /// 通知区域图标当前应当画多大。
 ///
@@ -280,8 +289,14 @@ fn update_tray<R: Runtime>(app: &AppHandle<R>) {
         *last = Some(key);
     }
 
-    let icon = Image::new_owned(tray::render(&summary, size, mode), size, size);
-    let _ = tray.set_icon(Some(icon));
+    if mode == quota_core::TrayDisplay::AppIcon {
+        // 托盘只有 16–32px。桌面图标的 64/512 圆角缩到这里几乎等于直角，
+        // 因此使用单独做过小尺寸圆角补偿的 RGBA 资源，且不引入 PNG 解码器。
+        let _ = tray.set_icon(Some(app_tray_icon()));
+    } else {
+        let icon = Image::new_owned(tray::render(&summary, size, mode), size, size);
+        let _ = tray.set_icon(Some(icon));
+    }
 
     // tooltip 才是 Windows 上真正的「紧凑摘要」：图标只放得下一两个字符，
     // 全貌在这里（§5.1.1）。
@@ -492,5 +507,16 @@ mod tests {
         let mut noted = false;
         guarded(|| {}, || noted = true);
         assert!(!noted);
+    }
+
+    #[test]
+    fn 托盘软件图标是独立的透明圆角资源() {
+        let icon = app_tray_icon();
+        assert_eq!(icon.width(), APP_TRAY_ICON_SIZE);
+        assert_eq!(icon.height(), APP_TRAY_ICON_SIZE);
+        assert_eq!(icon.rgba().len(), (APP_TRAY_ICON_SIZE.pow(2) * 4) as usize);
+        assert_eq!(icon.rgba()[3], 0, "左上角必须透明，才能在托盘看出圆角");
+        let center = ((16 * 32 + 16) * 4 + 3) as usize;
+        assert_eq!(icon.rgba()[center], 255, "图标中心必须完全不透明");
     }
 }
