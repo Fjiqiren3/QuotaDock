@@ -26,6 +26,10 @@ const GAP: i32 = 6;
 const HORIZONTAL_PADDING: f64 = 10.0;
 const QUOTA_COLUMN_WIDTH: f64 = 134.0;
 const BALANCE_COLUMN_WIDTH: f64 = 86.0;
+const BALANCE_VALUES_OFFSET: f64 = 31.0;
+const BALANCE_RIGHT_PADDING: f64 = 9.0;
+const RING_BALANCE_VALUES_OFFSET: f64 = 43.0;
+const RING_BALANCE_RIGHT_PADDING: f64 = 7.0;
 const RING_QUOTA_COLUMN_WIDTH: f64 = 115.0;
 const RING_BALANCE_COLUMN_WIDTH: f64 = 104.0;
 
@@ -119,10 +123,18 @@ fn sync_webview<R: Runtime>(app: &tauri::AppHandle<R>) {
 }
 
 fn width_for(config: &Config) -> f64 {
+    width_for_balance(config, None)
+}
+
+fn width_for_balance(config: &Config, balance_text_width: Option<f64>) -> f64 {
     let rings = config.appearance.taskbar_style == TaskbarStyle::Rings;
     let columns: f64 = config
         .enabled()
         .map(|provider| match provider.id {
+            ProviderId::DeepSeek if balance_text_width.is_some() => balance_column_width(
+                config.appearance.taskbar_style,
+                balance_text_width.unwrap_or_default(),
+            ),
             ProviderId::DeepSeek if rings => RING_BALANCE_COLUMN_WIDTH,
             ProviderId::DeepSeek => BALANCE_COLUMN_WIDTH,
             ProviderId::KimiCode | ProviderId::Zhipu if rings => RING_QUOTA_COLUMN_WIDTH,
@@ -146,8 +158,39 @@ pub(crate) fn column_width(style: TaskbarStyle, provider: ProviderId) -> f64 {
     }
 }
 
-pub(crate) fn physical_width<R: Runtime>(app: &AppHandle<R>, config: &Config) -> i32 {
-    (width_for(config) * scale_factor(app)) as i32
+pub(crate) fn bars_balance_column_width(text_width: f64) -> f64 {
+    BALANCE_VALUES_OFFSET + text_width + BALANCE_RIGHT_PADDING
+}
+
+pub(crate) fn rings_balance_column_width(text_width: f64) -> f64 {
+    RING_BALANCE_VALUES_OFFSET + text_width + RING_BALANCE_RIGHT_PADDING
+}
+
+fn balance_column_width(style: TaskbarStyle, text_width: f64) -> f64 {
+    match style {
+        TaskbarStyle::Bars => bars_balance_column_width(text_width),
+        TaskbarStyle::Rings => rings_balance_column_width(text_width),
+    }
+}
+
+pub(crate) fn column_width_with_balance(
+    style: TaskbarStyle,
+    provider: ProviderId,
+    balance_text_width: f64,
+) -> f64 {
+    if provider == ProviderId::DeepSeek {
+        balance_column_width(style, balance_text_width)
+    } else {
+        column_width(style, provider)
+    }
+}
+
+pub(crate) fn physical_width<R: Runtime>(
+    app: &AppHandle<R>,
+    config: &Config,
+    balance_text_width: Option<f64>,
+) -> i32 {
+    (width_for_balance(config, balance_text_width) * scale_factor(app)) as i32
 }
 
 pub(crate) fn physical_height<R: Runtime>(app: &AppHandle<R>) -> i32 {
@@ -358,6 +401,32 @@ mod tests {
         assert_eq!(
             column_width(TaskbarStyle::Rings, ProviderId::DeepSeek),
             RING_BALANCE_COLUMN_WIDTH
+        );
+    }
+
+    #[test]
+    fn 血条余额列按文字宽度增长且左右留白对称() {
+        let short = bars_balance_column_width(40.0);
+        let long = bars_balance_column_width(64.0);
+
+        assert!(long > short);
+        assert_eq!(short - BALANCE_VALUES_OFFSET - 40.0, BALANCE_RIGHT_PADDING);
+        assert_eq!(long - BALANCE_VALUES_OFFSET - 64.0, BALANCE_RIGHT_PADDING);
+    }
+
+    #[test]
+    fn 圈模式余额列也按文字宽度增长且左右留白对称() {
+        let short = rings_balance_column_width(40.0);
+        let long = rings_balance_column_width(64.0);
+
+        assert!(long > short);
+        assert_eq!(
+            short - RING_BALANCE_VALUES_OFFSET - 40.0,
+            RING_BALANCE_RIGHT_PADDING
+        );
+        assert_eq!(
+            long - RING_BALANCE_VALUES_OFFSET - 64.0,
+            RING_BALANCE_RIGHT_PADDING
         );
     }
 }

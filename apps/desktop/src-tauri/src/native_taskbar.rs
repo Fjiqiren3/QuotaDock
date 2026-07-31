@@ -34,7 +34,7 @@ use windows::{
                 DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
                 DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
                 DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                DWRITE_TEXT_ALIGNMENT_LEADING,
+                DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_METRICS,
             },
             Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
             Gdi::{
@@ -69,8 +69,11 @@ const CLASS_NAME: windows::core::PCWSTR = w!("QuotaDock.NativeTaskbar");
 const TITLE: windows::core::PCWSTR = w!("QuotaDock Status");
 
 pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
-    let config = app.state::<AppState>().config();
-    let width = taskbar::physical_width(app, &config);
+    let state = app.state::<AppState>();
+    let config = state.config();
+    let snapshots = state.snapshots();
+    let balance_text_width = balance_content_width(&snapshots).ok();
+    let width = taskbar::physical_width(app, &config, balance_text_width);
     let height = taskbar::physical_height(app);
     let Some((owner, x, y)) = (unsafe { taskbar::taskbar_position(width, height) }) else {
         return Ok(());
@@ -122,7 +125,8 @@ pub fn sync<R: Runtime>(app: &AppHandle<R>) {
     let state = app.state::<AppState>();
     let config = state.config();
     let snapshots = state.snapshots();
-    let width = taskbar::physical_width(app, &config);
+    let balance_text_width = balance_content_width(&snapshots).ok();
+    let width = taskbar::physical_width(app, &config, balance_text_width);
     let height = taskbar::physical_height(app);
     let Some((owner, x, y)) = (unsafe { taskbar::taskbar_position(width, height) }) else {
         return;
@@ -138,7 +142,15 @@ pub fn sync<R: Runtime>(app: &AppHandle<R>) {
             height,
             SWP_NOACTIVATE | SWP_SHOWWINDOW,
         );
-        let _ = render(hwnd, width, height, &config, &snapshots, POINT { x, y });
+        let _ = render(
+            hwnd,
+            width,
+            height,
+            &config,
+            &snapshots,
+            balance_text_width,
+            POINT { x, y },
+        );
         update_tooltip(hwnd, width, height, &tooltip_text(&config, &snapshots));
     }
 }
@@ -284,6 +296,7 @@ unsafe fn render(
     height: i32,
     config: &Config,
     snapshots: &[ProviderSnapshot],
+    balance_text_width: Option<f64>,
     position: POINT,
 ) -> WinResult<()> {
     let dc = unsafe { CreateCompatibleDC(None) };
@@ -332,7 +345,14 @@ unsafe fn render(
                 },
             )?
         };
-        draw(&target, config, snapshots, width as f32, height as f32)?;
+        draw(
+            &target,
+            config,
+            snapshots,
+            balance_text_width,
+            width as f32,
+            height as f32,
+        )?;
 
         let source = POINT::default();
         let size = SIZE {
@@ -372,6 +392,7 @@ fn draw(
     target: &ID2D1DCRenderTarget,
     config: &Config,
     snapshots: &[ProviderSnapshot],
+    balance_text_width: Option<f64>,
     width: f32,
     height: f32,
 ) -> WinResult<()> {
@@ -427,8 +448,17 @@ fn draw(
             );
             x += 7.0 * scale;
         }
-        let column_width =
-            taskbar::column_width(config.appearance.taskbar_style, provider.id) as f32 * scale;
+        let column_width = balance_text_width
+            .map(|text_width| {
+                taskbar::column_width_with_balance(
+                    config.appearance.taskbar_style,
+                    provider.id,
+                    text_width,
+                )
+            })
+            .unwrap_or_else(|| taskbar::column_width(config.appearance.taskbar_style, provider.id))
+            as f32
+            * scale;
         draw_provider(
             target,
             &font,
@@ -436,6 +466,7 @@ fn draw(
             provider.id,
             snapshot,
             config.appearance.taskbar_style,
+            balance_text_width,
             x,
             scale,
         )?;
@@ -452,6 +483,7 @@ fn draw_provider(
     provider: ProviderId,
     snapshot: Option<&ProviderSnapshot>,
     style: TaskbarStyle,
+    balance_text_width: Option<f64>,
     x: f32,
     scale: f32,
 ) -> WinResult<()> {
@@ -500,6 +532,7 @@ fn draw_provider(
         31.0
     } * scale;
     if provider == ProviderId::DeepSeek {
+        let content_width = balance_text_width.unwrap_or(72.0) as f32 + 1.0;
         text(
             target,
             font,
@@ -507,7 +540,7 @@ fn draw_provider(
             "余额",
             values_x,
             3.0 * scale,
-            values_x + 66.0 * scale,
+            values_x + content_width * scale,
             20.0 * scale,
         );
         let amount = balance_text(snapshot);
@@ -518,7 +551,7 @@ fn draw_provider(
             &amount,
             values_x,
             18.0 * scale,
-            values_x + 72.0 * scale,
+            values_x + content_width * scale,
             38.0 * scale,
         );
     } else if style == TaskbarStyle::Rings {
@@ -775,6 +808,39 @@ fn balance_text(snapshot: Option<&ProviderSnapshot>) -> String {
         Currency::Usd => "$",
     };
     format!("{symbol}{}", total.amount)
+}
+
+fn balance_content_width(snapshots: &[ProviderSnapshot]) -> WinResult<f64> {
+    let snapshot = snapshots
+        .iter()
+        .find(|snapshot| snapshot.provider_id == ProviderId::DeepSeek);
+    let amount = balance_text(snapshot);
+    let dwrite: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
+    let font = unsafe {
+        dwrite.CreateTextFormat(
+            w!("Segoe UI"),
+            None,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            12.0,
+            w!("zh-CN"),
+        )?
+    };
+    Ok(measure_text_width(&dwrite, &font, "余额")?
+        .max(measure_text_width(&dwrite, &font, &amount)?))
+}
+
+fn measure_text_width(
+    dwrite: &IDWriteFactory,
+    font: &IDWriteTextFormat,
+    value: &str,
+) -> WinResult<f64> {
+    let utf16: Vec<u16> = value.encode_utf16().collect();
+    let layout = unsafe { dwrite.CreateTextLayout(&utf16, font, 4096.0, 40.0)? };
+    let mut metrics = DWRITE_TEXT_METRICS::default();
+    unsafe { layout.GetMetrics(&mut metrics)? };
+    Ok(f64::from(metrics.widthIncludingTrailingWhitespace))
 }
 
 fn usage_rgb(value: f32) -> u32 {
