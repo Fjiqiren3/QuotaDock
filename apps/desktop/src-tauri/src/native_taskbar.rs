@@ -68,6 +68,7 @@ static TOOLTIP_TEXTS: LazyLock<Mutex<[Vec<u16>; 3]>> =
     LazyLock::new(|| Mutex::new(Default::default()));
 const CLASS_NAME: windows::core::PCWSTR = w!("QuotaDock.NativeTaskbar");
 const TITLE: windows::core::PCWSTR = w!("QuotaDock Status");
+const HIT_TEST_ALPHA: f32 = 1.0 / 255.0;
 
 pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let state = app.state::<AppState>();
@@ -438,7 +439,7 @@ fn draw(
     let separator = brush(target, 0xffffff, 0.92)?;
     unsafe {
         target.BeginDraw();
-        target.Clear(Some(&color(0, 0.0)));
+        target.Clear(Some(&color(0, HIT_TEST_ALPHA)));
     }
 
     let scale = height / 40.0;
@@ -1028,5 +1029,11 @@ mod tests {
             assert!(text.contains(expected));
             assert!(others.iter().all(|other| !text.contains(other)));
         }
+    }
+
+    #[test]
+    fn 透明背景保留最小非零_alpha_以接收整列鼠标事件() {
+        assert!(HIT_TEST_ALPHA > 0.0);
+        assert!(HIT_TEST_ALPHA <= 1.0 / 255.0);
     }
 }
