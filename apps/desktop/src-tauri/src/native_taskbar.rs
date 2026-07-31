@@ -446,7 +446,7 @@ fn draw(
                 height - 5.0 * scale,
                 1.5 * scale,
             );
-            x += 7.0 * scale;
+            x += taskbar::separator_gap() * scale;
         }
         let content_width = content_widths.map(|widths| widths.get(provider.id));
         let column_width = content_width

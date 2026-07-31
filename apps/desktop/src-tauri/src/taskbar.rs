@@ -24,6 +24,7 @@ pub const WINDOW_LABEL: &str = "taskbar";
 const HEIGHT: f64 = 40.0;
 const GAP: i32 = 6;
 const HORIZONTAL_PADDING: f64 = 10.0;
+const SEPARATOR_GAP: f64 = 7.0;
 const QUOTA_COLUMN_WIDTH: f64 = 134.0;
 const BALANCE_COLUMN_WIDTH: f64 = 86.0;
 const BALANCE_VALUES_OFFSET: f64 = 31.0;
@@ -147,6 +148,7 @@ fn width_for(config: &Config) -> f64 {
 
 fn width_for_content(config: &Config, content_widths: Option<ProviderContentWidths>) -> f64 {
     let rings = config.appearance.taskbar_style == TaskbarStyle::Rings;
+    let enabled_count = config.enabled().count();
     let columns: f64 = config
         .enabled()
         .map(|provider| match provider.id {
@@ -167,8 +169,12 @@ fn width_for_content(config: &Config, content_widths: Option<ProviderContentWidt
     if columns == 0.0 {
         250.0
     } else {
-        columns + HORIZONTAL_PADDING
+        columns + HORIZONTAL_PADDING + enabled_count.saturating_sub(1) as f64 * SEPARATOR_GAP
     }
+}
+
+pub(crate) fn separator_gap() -> f32 {
+    SEPARATOR_GAP as f32
 }
 
 pub(crate) fn column_width(style: TaskbarStyle, provider: ProviderId) -> f64 {
@@ -431,7 +437,7 @@ mod tests {
         let rings_width = width_for(&config);
 
         assert!(rings_width < bars_width);
-        assert!(rings_width <= 344.0);
+        assert!(rings_width <= 360.0);
     }
 
     #[test]
@@ -501,5 +507,33 @@ mod tests {
             assert_eq!(short - values_offset - 60.0, right_padding);
             assert_eq!(long - values_offset - 86.0, right_padding);
         }
+    }
+
+    #[test]
+    fn 多厂商总宽度包含每条分割线后的间距() {
+        let mut config = Config::default();
+        for provider in &mut config.providers {
+            provider.enabled = true;
+        }
+        let widths = ProviderContentWidths {
+            kimi: 80.0,
+            deepseek: 40.0,
+            zhipu: 70.0,
+        };
+        let columns: f64 = config
+            .enabled()
+            .map(|provider| {
+                dynamic_column_width(
+                    config.appearance.taskbar_style,
+                    provider.id,
+                    widths.get(provider.id),
+                )
+            })
+            .sum();
+
+        assert_eq!(
+            width_for_content(&config, Some(widths)),
+            columns + HORIZONTAL_PADDING + 2.0 * SEPARATOR_GAP
+        );
     }
 }
