@@ -9,6 +9,7 @@
  *    发生，等到下个刷新周期才报错时用户已经离开这个界面了。
  */
 import { useEffect, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import {
   api,
@@ -24,22 +25,37 @@ interface Props {
   messages: Record<string, string>;
 }
 
-export function intervalValidationMessage(minutes: number): string | null {
+export function normalizeIntervalOnConfirm(minutes: number): {
+  minutes: number;
+  message: string | null;
+} {
   if (!Number.isFinite(minutes) || minutes < 5) {
-    return "刷新间隔不能低于 5 分钟";
+    return {
+      minutes: 5,
+      message: "刷新间隔不能低于 5 分钟，已自动设为 5 分钟",
+    };
   }
   if (minutes > 1440) {
-    return "刷新间隔不能高于 1440 分钟";
+    return {
+      minutes: 1440,
+      message: "刷新间隔不能高于 1440 分钟，已自动设为 1440 分钟",
+    };
   }
-  return null;
+  return { minutes, message: null };
 }
 
 export function Settings({ messages }: Props) {
   const [config, setConfig] = useState<ConfigView | null>(null);
   const [tab, setTab] = useState<"providers" | "general">("providers");
+  const [intervalDraft, setIntervalDraft] = useState<string | null>(null);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
 
   const t = (key: string) => messages[key] ?? `⟨${key}⟩`;
-  const reload = () => api.getConfig().then(setConfig);
+  const reload = () =>
+    api.getConfig().then((next) => {
+      setConfig(next);
+      setIntervalDraft((current) => current ?? String(next.interval_minutes));
+    });
 
   useEffect(() => {
     reload();
@@ -86,9 +102,36 @@ export function Settings({ messages }: Props) {
             ))}
           </div>
         ) : (
-          <General config={config} onChanged={reload} />
+          <General
+            config={config}
+            intervalDraft={intervalDraft ?? String(config.interval_minutes)}
+            onIntervalDraftChanged={setIntervalDraft}
+            onChanged={reload}
+          />
         )}
       </main>
+
+      <footer className="settings-actions">
+        {confirmError && <span className="field-error">{confirmError}</span>}
+        <button
+          className="primary-action"
+          onClick={async () => {
+            const normalized = normalizeIntervalOnConfirm(Number(intervalDraft));
+            setIntervalDraft(String(normalized.minutes));
+            if (normalized.message) {
+              window.alert(normalized.message);
+            }
+            try {
+              await api.setInterval(normalized.minutes);
+              await getCurrentWindow().destroy();
+            } catch (error) {
+              setConfirmError(String(error));
+            }
+          }}
+        >
+          确定
+        </button>
+      </footer>
     </div>
   );
 }
@@ -223,9 +266,18 @@ function ProviderRow({
   );
 }
 
-function General({ config, onChanged }: { config: ConfigView; onChanged: () => void }) {
+function General({
+  config,
+  intervalDraft,
+  onIntervalDraftChanged,
+  onChanged,
+}: {
+  config: ConfigView;
+  intervalDraft: string;
+  onIntervalDraftChanged: (value: string) => void;
+  onChanged: () => void;
+}) {
   const [copied, setCopied] = useState(false);
-  const [intervalError, setIntervalError] = useState<string | null>(null);
   // 显示系统的实际状态，不是配置里的意图——用户可能在任务管理器里禁用过。
   const [autostart, setAutostart] = useState<boolean | null>(null);
 
@@ -241,25 +293,10 @@ function General({ config, onChanged }: { config: ConfigView; onChanged: () => v
           type="number"
           min={5}
           max={1440}
-          defaultValue={config.interval_minutes}
-          onBlur={async (e) => {
-            const minutes = Number(e.target.value);
-            const validationMessage = intervalValidationMessage(minutes);
-            if (validationMessage) {
-              setIntervalError(validationMessage);
-              return;
-            }
-            try {
-              await api.setInterval(minutes);
-              setIntervalError(null);
-              onChanged();
-            } catch (error) {
-              setIntervalError(String(error));
-            }
-          }}
+          value={intervalDraft}
+          onChange={(e) => onIntervalDraftChanged(e.target.value)}
         />
         <span className="hint">分钟（5–1440，各厂商另有最小间隔保护）</span>
-        {intervalError && <span className="field-error">{intervalError}</span>}
       </div>
 
       <div className="field">
