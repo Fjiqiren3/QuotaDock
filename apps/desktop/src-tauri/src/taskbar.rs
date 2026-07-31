@@ -28,7 +28,7 @@ const QUOTA_COLUMN_WIDTH: f64 = 134.0;
 const BALANCE_COLUMN_WIDTH: f64 = 86.0;
 const BALANCE_VALUES_OFFSET: f64 = 31.0;
 const BALANCE_RIGHT_PADDING: f64 = 9.0;
-const RING_BALANCE_VALUES_OFFSET: f64 = 43.0;
+const RING_BALANCE_VALUES_OFFSET: f64 = 30.0;
 const RING_BALANCE_RIGHT_PADDING: f64 = 7.0;
 const RING_QUOTA_COLUMN_WIDTH: f64 = 115.0;
 const RING_BALANCE_COLUMN_WIDTH: f64 = 104.0;
@@ -164,6 +164,14 @@ pub(crate) fn bars_balance_column_width(text_width: f64) -> f64 {
 
 pub(crate) fn rings_balance_column_width(text_width: f64) -> f64 {
     RING_BALANCE_VALUES_OFFSET + text_width + RING_BALANCE_RIGHT_PADDING
+}
+
+pub(crate) fn values_offset(style: TaskbarStyle, provider: ProviderId) -> f64 {
+    match (style, provider) {
+        (TaskbarStyle::Rings, ProviderId::DeepSeek) => RING_BALANCE_VALUES_OFFSET,
+        (TaskbarStyle::Rings, ProviderId::KimiCode | ProviderId::Zhipu) => 43.0,
+        (TaskbarStyle::Bars, _) => BALANCE_VALUES_OFFSET,
+    }
 }
 
 fn balance_column_width(style: TaskbarStyle, text_width: f64) -> f64 {
@@ -427,6 +435,17 @@ mod tests {
         assert_eq!(
             long - RING_BALANCE_VALUES_OFFSET - 64.0,
             RING_BALANCE_RIGHT_PADDING
+        );
+    }
+
+    #[test]
+    fn 圈模式_deepseek_图标到余额的间距与血条模式一致() {
+        let bars_icon_right = 24.0;
+        let rings_icon_right = 23.0;
+
+        assert_eq!(
+            BALANCE_VALUES_OFFSET - bars_icon_right,
+            RING_BALANCE_VALUES_OFFSET - rings_icon_right
         );
     }
 }

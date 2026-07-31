@@ -526,11 +526,7 @@ fn draw_provider(
         )?;
     }
 
-    let values_x = x + if style == TaskbarStyle::Rings {
-        43.0
-    } else {
-        31.0
-    } * scale;
+    let values_x = x + taskbar::values_offset(style, provider) as f32 * scale;
     if provider == ProviderId::DeepSeek {
         let content_width = balance_text_width.unwrap_or(72.0) as f32 + 1.0;
         text(
