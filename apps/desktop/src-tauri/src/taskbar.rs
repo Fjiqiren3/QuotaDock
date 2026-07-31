@@ -32,11 +32,30 @@ const RING_BALANCE_VALUES_OFFSET: f64 = 30.0;
 const RING_BALANCE_RIGHT_PADDING: f64 = 7.0;
 const RING_QUOTA_COLUMN_WIDTH: f64 = 115.0;
 const RING_BALANCE_COLUMN_WIDTH: f64 = 104.0;
+const BAR_QUOTA_RIGHT_PADDING: f64 = 9.0;
+const RING_QUOTA_RIGHT_PADDING: f64 = 8.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RendererMode {
     Native,
     WebView,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ProviderContentWidths {
+    pub kimi: f64,
+    pub deepseek: f64,
+    pub zhipu: f64,
+}
+
+impl ProviderContentWidths {
+    pub(crate) fn get(self, provider: ProviderId) -> f64 {
+        match provider {
+            ProviderId::KimiCode => self.kimi,
+            ProviderId::DeepSeek => self.deepseek,
+            ProviderId::Zhipu => self.zhipu,
+        }
+    }
 }
 
 fn renderer_mode(value: Option<&str>) -> RendererMode {
@@ -123,17 +142,20 @@ fn sync_webview<R: Runtime>(app: &tauri::AppHandle<R>) {
 }
 
 fn width_for(config: &Config) -> f64 {
-    width_for_balance(config, None)
+    width_for_content(config, None)
 }
 
-fn width_for_balance(config: &Config, balance_text_width: Option<f64>) -> f64 {
+fn width_for_content(config: &Config, content_widths: Option<ProviderContentWidths>) -> f64 {
     let rings = config.appearance.taskbar_style == TaskbarStyle::Rings;
     let columns: f64 = config
         .enabled()
         .map(|provider| match provider.id {
-            ProviderId::DeepSeek if balance_text_width.is_some() => balance_column_width(
+            provider if content_widths.is_some() => dynamic_column_width(
                 config.appearance.taskbar_style,
-                balance_text_width.unwrap_or_default(),
+                provider,
+                content_widths
+                    .map(|widths| widths.get(provider))
+                    .unwrap_or_default(),
             ),
             ProviderId::DeepSeek if rings => RING_BALANCE_COLUMN_WIDTH,
             ProviderId::DeepSeek => BALANCE_COLUMN_WIDTH,
@@ -181,24 +203,37 @@ fn balance_column_width(style: TaskbarStyle, text_width: f64) -> f64 {
     }
 }
 
-pub(crate) fn column_width_with_balance(
+fn quota_column_width(style: TaskbarStyle, content_width: f64) -> f64 {
+    values_offset(style, ProviderId::KimiCode)
+        + content_width
+        + match style {
+            TaskbarStyle::Bars => BAR_QUOTA_RIGHT_PADDING,
+            TaskbarStyle::Rings => RING_QUOTA_RIGHT_PADDING,
+        }
+}
+
+fn dynamic_column_width(style: TaskbarStyle, provider: ProviderId, content_width: f64) -> f64 {
+    if provider == ProviderId::DeepSeek {
+        balance_column_width(style, content_width)
+    } else {
+        quota_column_width(style, content_width)
+    }
+}
+
+pub(crate) fn column_width_with_content(
     style: TaskbarStyle,
     provider: ProviderId,
-    balance_text_width: f64,
+    content_width: f64,
 ) -> f64 {
-    if provider == ProviderId::DeepSeek {
-        balance_column_width(style, balance_text_width)
-    } else {
-        column_width(style, provider)
-    }
+    dynamic_column_width(style, provider, content_width)
 }
 
 pub(crate) fn physical_width<R: Runtime>(
     app: &AppHandle<R>,
     config: &Config,
-    balance_text_width: Option<f64>,
+    content_widths: Option<ProviderContentWidths>,
 ) -> i32 {
-    (width_for_balance(config, balance_text_width) * scale_factor(app)) as i32
+    (width_for_content(config, content_widths) * scale_factor(app)) as i32
 }
 
 pub(crate) fn physical_height<R: Runtime>(app: &AppHandle<R>) -> i32 {
@@ -447,5 +482,24 @@ mod tests {
             BALANCE_VALUES_OFFSET - bars_icon_right,
             RING_BALANCE_VALUES_OFFSET - rings_icon_right
         );
+    }
+
+    #[test]
+    fn kimi与智谱两种模式都按内容宽度增长且左右留白对称() {
+        for (style, values_offset, right_padding) in [
+            (
+                TaskbarStyle::Bars,
+                BALANCE_VALUES_OFFSET,
+                BAR_QUOTA_RIGHT_PADDING,
+            ),
+            (TaskbarStyle::Rings, 43.0, RING_QUOTA_RIGHT_PADDING),
+        ] {
+            let short = quota_column_width(style, 60.0);
+            let long = quota_column_width(style, 86.0);
+
+            assert!(long > short, "{style:?} 应随内容增长");
+            assert_eq!(short - values_offset - 60.0, right_padding);
+            assert_eq!(long - values_offset - 86.0, right_padding);
+        }
     }
 }

@@ -72,8 +72,8 @@ pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let state = app.state::<AppState>();
     let config = state.config();
     let snapshots = state.snapshots();
-    let balance_text_width = balance_content_width(&snapshots).ok();
-    let width = taskbar::physical_width(app, &config, balance_text_width);
+    let content_widths = provider_content_widths(config.appearance.taskbar_style, &snapshots).ok();
+    let width = taskbar::physical_width(app, &config, content_widths);
     let height = taskbar::physical_height(app);
     let Some((owner, x, y)) = (unsafe { taskbar::taskbar_position(width, height) }) else {
         return Ok(());
@@ -125,8 +125,8 @@ pub fn sync<R: Runtime>(app: &AppHandle<R>) {
     let state = app.state::<AppState>();
     let config = state.config();
     let snapshots = state.snapshots();
-    let balance_text_width = balance_content_width(&snapshots).ok();
-    let width = taskbar::physical_width(app, &config, balance_text_width);
+    let content_widths = provider_content_widths(config.appearance.taskbar_style, &snapshots).ok();
+    let width = taskbar::physical_width(app, &config, content_widths);
     let height = taskbar::physical_height(app);
     let Some((owner, x, y)) = (unsafe { taskbar::taskbar_position(width, height) }) else {
         return;
@@ -148,7 +148,7 @@ pub fn sync<R: Runtime>(app: &AppHandle<R>) {
             height,
             &config,
             &snapshots,
-            balance_text_width,
+            content_widths,
             POINT { x, y },
         );
         update_tooltip(hwnd, width, height, &tooltip_text(&config, &snapshots));
@@ -296,7 +296,7 @@ unsafe fn render(
     height: i32,
     config: &Config,
     snapshots: &[ProviderSnapshot],
-    balance_text_width: Option<f64>,
+    content_widths: Option<taskbar::ProviderContentWidths>,
     position: POINT,
 ) -> WinResult<()> {
     let dc = unsafe { CreateCompatibleDC(None) };
@@ -349,7 +349,7 @@ unsafe fn render(
             &target,
             config,
             snapshots,
-            balance_text_width,
+            content_widths,
             width as f32,
             height as f32,
         )?;
@@ -392,7 +392,7 @@ fn draw(
     target: &ID2D1DCRenderTarget,
     config: &Config,
     snapshots: &[ProviderSnapshot],
-    balance_text_width: Option<f64>,
+    content_widths: Option<taskbar::ProviderContentWidths>,
     width: f32,
     height: f32,
 ) -> WinResult<()> {
@@ -448,12 +448,13 @@ fn draw(
             );
             x += 7.0 * scale;
         }
-        let column_width = balance_text_width
-            .map(|text_width| {
-                taskbar::column_width_with_balance(
+        let content_width = content_widths.map(|widths| widths.get(provider.id));
+        let column_width = content_width
+            .map(|content_width| {
+                taskbar::column_width_with_content(
                     config.appearance.taskbar_style,
                     provider.id,
-                    text_width,
+                    content_width,
                 )
             })
             .unwrap_or_else(|| taskbar::column_width(config.appearance.taskbar_style, provider.id))
@@ -466,7 +467,7 @@ fn draw(
             provider.id,
             snapshot,
             config.appearance.taskbar_style,
-            balance_text_width,
+            content_width,
             x,
             scale,
         )?;
@@ -483,7 +484,7 @@ fn draw_provider(
     provider: ProviderId,
     snapshot: Option<&ProviderSnapshot>,
     style: TaskbarStyle,
-    balance_text_width: Option<f64>,
+    content_width: Option<f64>,
     x: f32,
     scale: f32,
 ) -> WinResult<()> {
@@ -528,7 +529,7 @@ fn draw_provider(
 
     let values_x = x + taskbar::values_offset(style, provider) as f32 * scale;
     if provider == ProviderId::DeepSeek {
-        let content_width = balance_text_width.unwrap_or(72.0) as f32 + 1.0;
+        let content_width = content_width.unwrap_or(72.0) as f32 + 1.0;
         text(
             target,
             font,
@@ -560,6 +561,7 @@ fn draw_provider(
             values_x,
             3.0 * scale,
             scale,
+            content_width,
         )?;
         ring_line(
             target,
@@ -570,6 +572,7 @@ fn draw_provider(
             values_x,
             20.0 * scale,
             scale,
+            content_width,
         )?;
     } else {
         bar_line(
@@ -581,6 +584,7 @@ fn draw_provider(
             values_x,
             2.0 * scale,
             scale,
+            content_width,
         )?;
         bar_line(
             target,
@@ -591,6 +595,7 @@ fn draw_provider(
             values_x,
             20.0 * scale,
             scale,
+            content_width,
         )?;
     }
     Ok(())
@@ -695,6 +700,7 @@ fn ring_line(
     x: f32,
     y: f32,
     scale: f32,
+    content_width: Option<f64>,
 ) -> WinResult<()> {
     let dot = brush(
         target,
@@ -710,9 +716,8 @@ fn ring_line(
         radiusY: 3.0 * scale,
     };
     unsafe { target.FillEllipse(&ellipse, &dot) };
-    let shown = value
-        .map(|v| format!("{label}: {}%", v.round() as i32))
-        .unwrap_or_else(|| format!("{label}: --"));
+    let shown = ring_quota_text(label, value);
+    let right = x + (content_width.unwrap_or(68.0) as f32 + 1.0) * scale;
     text(
         target,
         font,
@@ -720,7 +725,7 @@ fn ring_line(
         &shown,
         x + 9.0 * scale,
         y,
-        x + 68.0 * scale,
+        right,
         y + 17.0 * scale,
     );
     Ok(())
@@ -735,6 +740,7 @@ fn bar_line(
     x: f32,
     y: f32,
     scale: f32,
+    content_width: Option<f64>,
 ) -> WinResult<()> {
     text(
         target,
@@ -768,9 +774,8 @@ fn bar_line(
             3.0 * scale,
         );
     }
-    let shown = value
-        .map(|v| format!("{}%", v.round() as i32))
-        .unwrap_or_else(|| "--".into());
+    let shown = percent_text(value);
+    let right = x + (content_width.unwrap_or(100.0) as f32 + 1.0) * scale;
     text(
         target,
         font,
@@ -778,7 +783,7 @@ fn bar_line(
         &shown,
         x + 61.0 * scale,
         y,
-        x + 100.0 * scale,
+        right,
         y + 18.0 * scale,
     );
     Ok(())
@@ -806,11 +811,22 @@ fn balance_text(snapshot: Option<&ProviderSnapshot>) -> String {
     format!("{symbol}{}", total.amount)
 }
 
-fn balance_content_width(snapshots: &[ProviderSnapshot]) -> WinResult<f64> {
-    let snapshot = snapshots
-        .iter()
-        .find(|snapshot| snapshot.provider_id == ProviderId::DeepSeek);
-    let amount = balance_text(snapshot);
+fn percent_text(value: Option<f32>) -> String {
+    value
+        .map(|value| format!("{}%", value.round() as i32))
+        .unwrap_or_else(|| "--".into())
+}
+
+fn ring_quota_text(label: &str, value: Option<f32>) -> String {
+    value
+        .map(|value| format!("{label}: {}%", value.round() as i32))
+        .unwrap_or_else(|| format!("{label}: --"))
+}
+
+fn provider_content_widths(
+    style: TaskbarStyle,
+    snapshots: &[ProviderSnapshot],
+) -> WinResult<taskbar::ProviderContentWidths> {
     let dwrite: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
     let font = unsafe {
         dwrite.CreateTextFormat(
@@ -823,8 +839,43 @@ fn balance_content_width(snapshots: &[ProviderSnapshot]) -> WinResult<f64> {
             w!("zh-CN"),
         )?
     };
-    Ok(measure_text_width(&dwrite, &font, "余额")?
-        .max(measure_text_width(&dwrite, &font, &amount)?))
+    let snapshot = |provider| {
+        snapshots
+            .iter()
+            .find(|snapshot| snapshot.provider_id == provider)
+    };
+    let deepseek = measure_text_width(&dwrite, &font, "余额")?.max(measure_text_width(
+        &dwrite,
+        &font,
+        &balance_text(snapshot(ProviderId::DeepSeek)),
+    )?);
+    Ok(taskbar::ProviderContentWidths {
+        kimi: quota_content_width(&dwrite, &font, style, snapshot(ProviderId::KimiCode))?,
+        deepseek,
+        zhipu: quota_content_width(&dwrite, &font, style, snapshot(ProviderId::Zhipu))?,
+    })
+}
+
+fn quota_content_width(
+    dwrite: &IDWriteFactory,
+    font: &IDWriteTextFormat,
+    style: TaskbarStyle,
+    snapshot: Option<&ProviderSnapshot>,
+) -> WinResult<f64> {
+    let five = quota_percent(snapshot, 18_000);
+    let seven = quota_percent(snapshot, 604_800);
+    match style {
+        TaskbarStyle::Bars => Ok(61.0
+            + measure_text_width(dwrite, font, &percent_text(five))?.max(measure_text_width(
+                dwrite,
+                font,
+                &percent_text(seven),
+            )?)),
+        TaskbarStyle::Rings => Ok(9.0
+            + measure_text_width(dwrite, font, &ring_quota_text("5h", five))?.max(
+                measure_text_width(dwrite, font, &ring_quota_text("7d", seven))?,
+            )),
+    }
 }
 
 fn measure_text_width(
