@@ -12,7 +12,7 @@ use windows::{
         Foundation::{HWND, RECT},
         UI::WindowsAndMessaging::{
             FindWindowExW, FindWindowW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect,
-            SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT, GWL_EXSTYLE, HWND_TOPMOST,
+            IsZoomed, SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT, GWL_EXSTYLE, HWND_TOPMOST,
             SWP_NOACTIVATE, SWP_SHOWWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
         },
     },
@@ -395,6 +395,10 @@ fn hwnd_value(hwnd: HWND) -> isize {
     hwnd.0 as isize
 }
 
+fn should_treat_as_fullscreen(covers_taskbar: bool, maximized: bool) -> bool {
+    covers_taskbar && !maximized
+}
+
 unsafe fn foreground_covers_taskbar(foreground: HWND) -> bool {
     if hwnd_value(foreground) == 0 {
         return false;
@@ -409,10 +413,11 @@ unsafe fn foreground_covers_taskbar(foreground: HWND) -> bool {
     {
         return false;
     }
-    foreground_rect.left <= taskbar_rect.left
+    let covers_taskbar = foreground_rect.left <= taskbar_rect.left
         && foreground_rect.top <= taskbar_rect.top
         && foreground_rect.right >= taskbar_rect.right
-        && foreground_rect.bottom >= taskbar_rect.bottom
+        && foreground_rect.bottom >= taskbar_rect.bottom;
+    should_treat_as_fullscreen(covers_taskbar, IsZoomed(foreground).as_bool())
 }
 
 pub(crate) unsafe fn taskbar_position(width: i32, height: i32) -> Option<(HWND, i32, i32)> {
@@ -480,6 +485,12 @@ mod tests {
     #[test]
     fn 真全屏窗口覆盖任务栏时不把额度条压到它上面() {
         assert!(!should_reassert_for_foreground_change(10, 20, true));
+    }
+
+    #[test]
+    fn 最大化窗口即使矩形覆盖任务栏也不按真全屏处理() {
+        assert!(!should_treat_as_fullscreen(true, true));
+        assert!(should_treat_as_fullscreen(true, false));
     }
 
     #[test]

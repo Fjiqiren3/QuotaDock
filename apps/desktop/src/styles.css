@@ -115,6 +115,7 @@ footer {
 .field input[type="password"] { flex: 1; }
 .field input[type="number"] { width: 80px; }
 .hint { color: var(--muted); font-size: 12px; }
+.field-error { color: var(--danger); font-size: 12px; }
 
 .result { margin: 6px 0 0; font-size: 12px; }
 .result.ok { color: var(--ok); }

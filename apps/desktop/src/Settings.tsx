@@ -24,6 +24,16 @@ interface Props {
   messages: Record<string, string>;
 }
 
+export function intervalValidationMessage(minutes: number): string | null {
+  if (!Number.isFinite(minutes) || minutes < 5) {
+    return "刷新间隔不能低于 5 分钟";
+  }
+  if (minutes > 1440) {
+    return "刷新间隔不能高于 1440 分钟";
+  }
+  return null;
+}
+
 export function Settings({ messages }: Props) {
   const [config, setConfig] = useState<ConfigView | null>(null);
   const [tab, setTab] = useState<"providers" | "general">("providers");
@@ -215,6 +225,7 @@ function ProviderRow({
 
 function General({ config, onChanged }: { config: ConfigView; onChanged: () => void }) {
   const [copied, setCopied] = useState(false);
+  const [intervalError, setIntervalError] = useState<string | null>(null);
   // 显示系统的实际状态，不是配置里的意图——用户可能在任务管理器里禁用过。
   const [autostart, setAutostart] = useState<boolean | null>(null);
 
@@ -232,11 +243,23 @@ function General({ config, onChanged }: { config: ConfigView; onChanged: () => v
           max={1440}
           defaultValue={config.interval_minutes}
           onBlur={async (e) => {
-            await api.setInterval(Number(e.target.value));
-            onChanged();
+            const minutes = Number(e.target.value);
+            const validationMessage = intervalValidationMessage(minutes);
+            if (validationMessage) {
+              setIntervalError(validationMessage);
+              return;
+            }
+            try {
+              await api.setInterval(minutes);
+              setIntervalError(null);
+              onChanged();
+            } catch (error) {
+              setIntervalError(String(error));
+            }
           }}
         />
         <span className="hint">分钟（5–1440，各厂商另有最小间隔保护）</span>
+        {intervalError && <span className="field-error">{intervalError}</span>}
       </div>
 
       <div className="field">

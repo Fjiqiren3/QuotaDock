@@ -316,9 +316,20 @@ pub fn set_primary(
 
 #[tauri::command]
 pub fn set_interval(state: State<'_, AppState>, minutes: u64) -> Result<(), String> {
+    validate_interval_minutes(minutes)?;
     let mut c = state.config();
     c.refresh.interval_secs = minutes.saturating_mul(60);
     state.set_config(c)
+}
+
+fn validate_interval_minutes(minutes: u64) -> Result<(), String> {
+    if minutes < 5 {
+        return Err("刷新间隔不能低于 5 分钟".to_string());
+    }
+    if minutes > 1440 {
+        return Err("刷新间隔不能高于 1440 分钟".to_string());
+    }
+    Ok(())
 }
 
 /// 切换托盘图标显示什么（阶段 D 退出标准：显示模式必须能关）。
@@ -586,5 +597,14 @@ mod tests {
         assert!(!should_refresh_after_provider_change(true, true));
         assert!(!should_refresh_after_provider_change(true, false));
         assert!(!should_refresh_after_provider_change(false, false));
+    }
+
+    #[test]
+    fn 低于五分钟的刷新间隔会明确拒绝() {
+        assert_eq!(
+            validate_interval_minutes(4),
+            Err("刷新间隔不能低于 5 分钟".to_string())
+        );
+        assert!(validate_interval_minutes(5).is_ok());
     }
 }
