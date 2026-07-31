@@ -466,6 +466,15 @@ fn draw_provider(
         2.0 * scale
     };
     let icon_y = (40.0 - icon_size) * 0.5 * scale;
+    // 图标先画，圆环后画：Kimi 右上角蓝点等图标内容不能盖住额度环。
+    // Direct2D 按调用顺序叠放，后画的圆环自然位于最上层。
+    draw_icon(
+        target,
+        provider,
+        icon_x + (icon_size - 22.0) * 0.5 * scale,
+        icon_y + (icon_size - 22.0) * 0.5 * scale,
+        22.0 * scale,
+    )?;
     if style == TaskbarStyle::Rings && provider != ProviderId::DeepSeek {
         let five = quota_percent(snapshot, 18_000);
         let seven = quota_percent(snapshot, 604_800);
@@ -484,13 +493,6 @@ fn draw_provider(
             five,
         )?;
     }
-    draw_icon(
-        target,
-        provider,
-        icon_x + (icon_size - 22.0) * 0.5 * scale,
-        icon_y + (icon_size - 22.0) * 0.5 * scale,
-        22.0 * scale,
-    )?;
 
     let values_x = x + if style == TaskbarStyle::Rings {
         43.0
@@ -848,5 +850,31 @@ fn text(
             Default::default(),
             DWRITE_MEASURING_MODE_NATURAL,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    const ICONS: [&[u8]; 3] = [
+        include_bytes!("../icons/providers/kimi.bgra"),
+        include_bytes!("../icons/providers/deepseek.bgra"),
+        include_bytes!("../icons/providers/zhipu.bgra"),
+    ];
+
+    #[test]
+    fn 原生厂商图标四角透明且颜色已预乘_alpha() {
+        for icon in ICONS {
+            assert_eq!(icon.len(), 32 * 32 * 4);
+            for pixel in [0, 31, 31 * 32, 32 * 32 - 1] {
+                assert_eq!(icon[pixel * 4 + 3], 0, "图标四角必须透明，不能露出方底");
+            }
+            for pixel in icon.chunks_exact(4) {
+                let alpha = pixel[3];
+                assert!(
+                    pixel[0] <= alpha && pixel[1] <= alpha && pixel[2] <= alpha,
+                    "Direct2D 使用预乘 alpha，颜色通道不能大于透明度"
+                );
+            }
+        }
     }
 }

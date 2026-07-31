@@ -39,7 +39,7 @@ mod state;
 mod taskbar;
 mod tray;
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use quota_core::{schedule, summary, LockError};
@@ -76,6 +76,13 @@ fn app_tray_icon() -> Image<'static> {
 /// 初值取 [`tray::FALLBACK_SIZE`]：万一显示器查询失败，
 /// 宁可画大了被系统缩小，也不要画小了被放大。
 static ICON_SIZE: AtomicU32 = AtomicU32::new(tray::FALLBACK_SIZE);
+/// 只有托盘菜单“退出”会置位。关闭详情/设置窗口只是销毁按需 WebView，
+/// 不能让没有 Tauri 常驻窗口的原生任务栏版本跟着结束进程。
+static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+fn should_prevent_exit(quit_requested: bool) -> bool {
+    !quit_requested
+}
 
 fn main() {
     tauri::Builder::default()
@@ -137,9 +144,13 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("构建 Tauri 应用失败")
-        // 固定栏窗口常驻，因此销毁详情/设置窗不会触发应用退出。这里不能再
-        // prevent_exit，否则托盘菜单显式调用 app.exit(0) 也会被一起拦截。
-        .run(|_, _| {});
+        .run(|_, event| {
+            if let tauri::RunEvent::ExitRequested { api, .. } = event {
+                if should_prevent_exit(QUIT_REQUESTED.load(Ordering::Acquire)) {
+                    api.prevent_exit();
+                }
+            }
+        });
 }
 
 /// 选择凭据后端。
@@ -237,7 +248,10 @@ fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                     update_tray(&handle);
                 });
             }
-            "quit" => app.exit(0),
+            "quit" => {
+                QUIT_REQUESTED.store(true, Ordering::Release);
+                app.exit(0);
+            }
             _ => {}
         })
         .build(app)?;
@@ -525,5 +539,11 @@ mod tests {
         assert_eq!(icon.rgba()[3], 0, "左上角必须透明，才能在托盘看出圆角");
         let center = ((16 * 32 + 16) * 4 + 3) as usize;
         assert_eq!(icon.rgba()[center], 255, "图标中心必须完全不透明");
+    }
+
+    #[test]
+    fn 关闭最后一个设置窗口不会退出_只有显式退出才放行() {
+        assert!(should_prevent_exit(false));
+        assert!(!should_prevent_exit(true));
     }
 }
