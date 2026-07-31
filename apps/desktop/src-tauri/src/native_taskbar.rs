@@ -9,7 +9,7 @@ use std::{
     ptr::null_mut,
     sync::{
         atomic::{AtomicIsize, Ordering},
-        Mutex,
+        LazyLock, Mutex,
     },
 };
 
@@ -46,8 +46,8 @@ use windows::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Controls::{
-                TOOLTIPS_CLASSW, TTF_SUBCLASS, TTM_ADDTOOLW, TTM_SETMAXTIPWIDTH,
-                TTM_UPDATETIPTEXTW, TTS_ALWAYSTIP, TTTOOLINFOW,
+                TOOLTIPS_CLASSW, TTF_SUBCLASS, TTM_ADDTOOLW, TTM_DELTOOLW, TTM_SETMAXTIPWIDTH,
+                TTS_ALWAYSTIP, TTTOOLINFOW,
             },
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, RegisterClassExW, SendMessageW, SetWindowLongPtrW,
@@ -64,7 +64,8 @@ use crate::{state::AppState, taskbar};
 
 static HWND_VALUE: AtomicIsize = AtomicIsize::new(0);
 static TOOLTIP_VALUE: AtomicIsize = AtomicIsize::new(0);
-static TOOLTIP_TEXT: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+static TOOLTIP_TEXTS: LazyLock<Mutex<[Vec<u16>; 3]>> =
+    LazyLock::new(|| Mutex::new(Default::default()));
 const CLASS_NAME: windows::core::PCWSTR = w!("QuotaDock.NativeTaskbar");
 const TITLE: windows::core::PCWSTR = w!("QuotaDock Status");
 
@@ -72,8 +73,9 @@ pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let state = app.state::<AppState>();
     let config = state.config();
     let snapshots = state.snapshots();
-    let content_widths = provider_content_widths(config.appearance.taskbar_style, &snapshots).ok();
-    let width = taskbar::physical_width(app, &config, content_widths);
+    let content_widths = provider_content_widths(config.appearance.taskbar_style, &snapshots)
+        .unwrap_or_else(|_| taskbar::fallback_content_widths(config.appearance.taskbar_style));
+    let width = taskbar::physical_width(app, &config, Some(content_widths));
     let height = taskbar::physical_height(app);
     let Some((owner, x, y)) = (unsafe { taskbar::taskbar_position(width, height) }) else {
         return Ok(());
@@ -106,7 +108,7 @@ pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         )
         .map_err(native_error)?;
         HWND_VALUE.store(hwnd.0 as isize, Ordering::Release);
-        create_tooltip(hwnd, width, height).map_err(native_error)?;
+        create_tooltip(hwnd).map_err(native_error)?;
     }
     sync(app);
     Ok(())
@@ -125,8 +127,9 @@ pub fn sync<R: Runtime>(app: &AppHandle<R>) {
     let state = app.state::<AppState>();
     let config = state.config();
     let snapshots = state.snapshots();
-    let content_widths = provider_content_widths(config.appearance.taskbar_style, &snapshots).ok();
-    let width = taskbar::physical_width(app, &config, content_widths);
+    let content_widths = provider_content_widths(config.appearance.taskbar_style, &snapshots)
+        .unwrap_or_else(|_| taskbar::fallback_content_widths(config.appearance.taskbar_style));
+    let width = taskbar::physical_width(app, &config, Some(content_widths));
     let height = taskbar::physical_height(app);
     let Some((owner, x, y)) = (unsafe { taskbar::taskbar_position(width, height) }) else {
         return;
@@ -148,14 +151,14 @@ pub fn sync<R: Runtime>(app: &AppHandle<R>) {
             height,
             &config,
             &snapshots,
-            content_widths,
+            Some(content_widths),
             POINT { x, y },
         );
-        update_tooltip(hwnd, width, height, &tooltip_text(&config, &snapshots));
+        update_provider_tooltips(hwnd, height, &config, &snapshots, content_widths);
     }
 }
 
-unsafe fn create_tooltip(hwnd: HWND, width: i32, height: i32) -> WinResult<()> {
+unsafe fn create_tooltip(hwnd: HWND) -> WinResult<()> {
     let tooltip = unsafe {
         CreateWindowExW(
             WS_EX_TOPMOST,
@@ -180,99 +183,118 @@ unsafe fn create_tooltip(hwnd: HWND, width: i32, height: i32) -> WinResult<()> {
             Some(WPARAM(0)),
             Some(LPARAM(420)),
         );
-        update_tooltip(hwnd, width, height, "QuotaDock");
     }
     Ok(())
 }
 
-unsafe fn update_tooltip(hwnd: HWND, width: i32, height: i32, value: &str) {
+unsafe fn update_provider_tooltips(
+    hwnd: HWND,
+    height: i32,
+    config: &Config,
+    snapshots: &[ProviderSnapshot],
+    content_widths: taskbar::ProviderContentWidths,
+) {
     let tooltip_value = TOOLTIP_VALUE.load(Ordering::Acquire);
     if tooltip_value == 0 {
         return;
     }
     let tooltip = HWND(tooltip_value as *mut c_void);
-    let mut text = TOOLTIP_TEXT
+    let mut texts = TOOLTIP_TEXTS
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    *text = value.encode_utf16().chain(std::iter::once(0)).collect();
-    let mut info = TTTOOLINFOW {
-        cbSize: size_of::<TTTOOLINFOW>() as u32,
-        uFlags: TTF_SUBCLASS,
-        hwnd,
-        uId: 1,
-        rect: RECT {
-            left: 0,
-            top: 0,
-            right: width,
-            bottom: height,
-        },
-        lpszText: windows::core::PWSTR(text.as_mut_ptr()),
-        ..Default::default()
-    };
-    let message = if unsafe {
+    for provider in [
+        ProviderId::KimiCode,
+        ProviderId::DeepSeek,
+        ProviderId::Zhipu,
+    ] {
+        let (_, id) = tooltip_slot(provider);
+        let mut info = TTTOOLINFOW {
+            cbSize: size_of::<TTTOOLINFOW>() as u32,
+            hwnd,
+            uId: id,
+            ..Default::default()
+        };
         SendMessageW(
             tooltip,
-            windows::Win32::UI::Controls::TTM_GETTOOLCOUNT,
-            None,
-            None,
-        )
-        .0
-    } == 0
-    {
-        TTM_ADDTOOLW
-    } else {
-        TTM_UPDATETIPTEXTW
-    };
-    unsafe {
+            TTM_DELTOOLW,
+            Some(WPARAM(0)),
+            Some(LPARAM((&mut info as *mut TTTOOLINFOW) as isize)),
+        );
+    }
+
+    let scale = height as f64 / 40.0;
+    for region in taskbar::provider_regions(config, content_widths) {
+        let (slot, id) = tooltip_slot(region.provider);
+        let snapshot = snapshots
+            .iter()
+            .find(|snapshot| snapshot.provider_id == region.provider);
+        texts[slot] = provider_tooltip_text(region.provider, snapshot)
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut info = TTTOOLINFOW {
+            cbSize: size_of::<TTTOOLINFOW>() as u32,
+            uFlags: TTF_SUBCLASS,
+            hwnd,
+            uId: id,
+            rect: RECT {
+                left: (region.left * scale).floor() as i32,
+                top: 0,
+                right: (region.right * scale).ceil() as i32,
+                bottom: height,
+            },
+            lpszText: windows::core::PWSTR(texts[slot].as_mut_ptr()),
+            ..Default::default()
+        };
         SendMessageW(
             tooltip,
-            message,
+            TTM_ADDTOOLW,
             Some(WPARAM(0)),
             Some(LPARAM((&mut info as *mut TTTOOLINFOW) as isize)),
         );
     }
 }
 
-fn tooltip_text(config: &Config, snapshots: &[ProviderSnapshot]) -> String {
-    let mut lines = vec!["QuotaDock".to_owned()];
-    for provider in config.enabled() {
-        let name = match provider.id {
-            ProviderId::KimiCode => "Kimi",
-            ProviderId::DeepSeek => "DeepSeek",
-            ProviderId::Zhipu => "智谱",
-        };
-        let Some(snapshot) = snapshots
+fn tooltip_slot(provider: ProviderId) -> (usize, usize) {
+    match provider {
+        ProviderId::KimiCode => (0, 1),
+        ProviderId::DeepSeek => (1, 2),
+        ProviderId::Zhipu => (2, 3),
+    }
+}
+
+fn provider_tooltip_text(provider: ProviderId, snapshot: Option<&ProviderSnapshot>) -> String {
+    let name = match provider {
+        ProviderId::KimiCode => "Kimi",
+        ProviderId::DeepSeek => "DeepSeek",
+        ProviderId::Zhipu => "智谱",
+    };
+    let Some(snapshot) = snapshot else {
+        return format!("{name}：尚无额度数据");
+    };
+    if provider == ProviderId::DeepSeek {
+        return format!("{name}：余额 {}", balance_text(Some(snapshot)));
+    }
+    let mut lines = vec![name.to_owned()];
+    for (seconds, label) in [(18_000, "5h"), (604_800, "7d")] {
+        let quota = snapshot
+            .quotas
             .iter()
-            .find(|snapshot| snapshot.provider_id == provider.id)
-        else {
-            lines.push(format!("{name}：尚无额度数据"));
-            continue;
-        };
-        if provider.id == ProviderId::DeepSeek {
-            lines.push(format!("{name}：余额 {}", balance_text(Some(snapshot))));
-            continue;
-        }
-        lines.push(name.to_owned());
-        for (seconds, label) in [(18_000, "5h"), (604_800, "7d")] {
-            let quota = snapshot
-                .quotas
-                .iter()
-                .find(|quota| quota.window.confirmed && quota.window.duration.as_secs() == seconds);
-            let value = quota
-                .and_then(|quota| quota.derive_percent())
-                .map(|value| format!("已用 {}%", value.round() as i32))
-                .unwrap_or_else(|| "不可得".to_owned());
-            let reset = quota
-                .and_then(|quota| quota.reset_at)
-                .map(|reset| {
-                    reset
-                        .with_timezone(&chrono::Local)
-                        .format("%m-%d %H:%M")
-                        .to_string()
-                })
-                .unwrap_or_else(|| "重置时间未提供".to_owned());
-            lines.push(format!("{label}：{value}，{reset}"));
-        }
+            .find(|quota| quota.window.confirmed && quota.window.duration.as_secs() == seconds);
+        let value = quota
+            .and_then(|quota| quota.derive_percent())
+            .map(|value| format!("已用 {}%", value.round() as i32))
+            .unwrap_or_else(|| "不可得".to_owned());
+        let reset = quota
+            .and_then(|quota| quota.reset_at)
+            .map(|reset| {
+                reset
+                    .with_timezone(&chrono::Local)
+                    .format("%m-%d %H:%M")
+                    .to_string()
+            })
+            .unwrap_or_else(|| "重置时间未提供".to_owned());
+        lines.push(format!("{label}：{value}，{reset}"));
     }
     lines.join("\r\n")
 }
@@ -968,6 +990,8 @@ fn text(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     const ICONS: [&[u8]; 3] = [
         include_bytes!("../icons/providers/kimi.bgra"),
         include_bytes!("../icons/providers/deepseek.bgra"),
@@ -988,6 +1012,21 @@ mod tests {
                     "Direct2D 使用预乘 alpha，颜色通道不能大于透明度"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn 每个悬浮提示只包含对应厂商() {
+        let cases = [
+            (ProviderId::KimiCode, "Kimi", ["DeepSeek", "智谱"]),
+            (ProviderId::DeepSeek, "DeepSeek", ["Kimi", "智谱"]),
+            (ProviderId::Zhipu, "智谱", ["Kimi", "DeepSeek"]),
+        ];
+
+        for (provider, expected, others) in cases {
+            let text = provider_tooltip_text(provider, None);
+            assert!(text.contains(expected));
+            assert!(others.iter().all(|other| !text.contains(other)));
         }
     }
 }

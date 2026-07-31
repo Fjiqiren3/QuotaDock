@@ -49,6 +49,13 @@ pub(crate) struct ProviderContentWidths {
     pub zhipu: f64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ProviderRegion {
+    pub provider: ProviderId,
+    pub left: f64,
+    pub right: f64,
+}
+
 impl ProviderContentWidths {
     pub(crate) fn get(self, provider: ProviderId) -> f64 {
         match provider {
@@ -56,6 +63,23 @@ impl ProviderContentWidths {
             ProviderId::DeepSeek => self.deepseek,
             ProviderId::Zhipu => self.zhipu,
         }
+    }
+}
+
+pub(crate) fn fallback_content_widths(style: TaskbarStyle) -> ProviderContentWidths {
+    match style {
+        TaskbarStyle::Bars => ProviderContentWidths {
+            kimi: QUOTA_COLUMN_WIDTH - BALANCE_VALUES_OFFSET - BAR_QUOTA_RIGHT_PADDING,
+            deepseek: BALANCE_COLUMN_WIDTH - BALANCE_VALUES_OFFSET - BALANCE_RIGHT_PADDING,
+            zhipu: QUOTA_COLUMN_WIDTH - BALANCE_VALUES_OFFSET - BAR_QUOTA_RIGHT_PADDING,
+        },
+        TaskbarStyle::Rings => ProviderContentWidths {
+            kimi: RING_QUOTA_COLUMN_WIDTH - 43.0 - RING_QUOTA_RIGHT_PADDING,
+            deepseek: RING_BALANCE_COLUMN_WIDTH
+                - RING_BALANCE_VALUES_OFFSET
+                - RING_BALANCE_RIGHT_PADDING,
+            zhipu: RING_QUOTA_COLUMN_WIDTH - 43.0 - RING_QUOTA_RIGHT_PADDING,
+        },
     }
 }
 
@@ -171,6 +195,40 @@ fn width_for_content(config: &Config, content_widths: Option<ProviderContentWidt
     } else {
         columns + HORIZONTAL_PADDING + enabled_count.saturating_sub(1) as f64 * SEPARATOR_GAP
     }
+}
+
+pub(crate) fn provider_regions(
+    config: &Config,
+    content_widths: ProviderContentWidths,
+) -> Vec<ProviderRegion> {
+    let enabled: Vec<_> = config.enabled().collect();
+    let total_width = width_for_content(config, Some(content_widths));
+    let mut x = HORIZONTAL_PADDING * 0.5;
+    let mut previous_right = 0.0;
+    let last = enabled.len().saturating_sub(1);
+
+    enabled
+        .into_iter()
+        .enumerate()
+        .map(|(index, provider)| {
+            let left = previous_right;
+            if index > 0 {
+                x += SEPARATOR_GAP;
+            }
+            x += dynamic_column_width(
+                config.appearance.taskbar_style,
+                provider.id,
+                content_widths.get(provider.id),
+            );
+            let right = if index == last { total_width } else { x };
+            previous_right = right;
+            ProviderRegion {
+                provider: provider.id,
+                left,
+                right,
+            }
+        })
+        .collect()
 }
 
 pub(crate) fn separator_gap() -> f32 {
@@ -535,5 +593,28 @@ mod tests {
             width_for_content(&config, Some(widths)),
             columns + HORIZONTAL_PADDING + 2.0 * SEPARATOR_GAP
         );
+    }
+
+    #[test]
+    fn 每个厂商拥有互不重叠的独立悬浮区域() {
+        let mut config = Config::default();
+        for provider in &mut config.providers {
+            provider.enabled = true;
+        }
+        let regions = provider_regions(
+            &config,
+            ProviderContentWidths {
+                kimi: 80.0,
+                deepseek: 40.0,
+                zhipu: 70.0,
+            },
+        );
+
+        assert_eq!(regions.len(), 3);
+        assert_eq!(regions[0].provider, ProviderId::KimiCode);
+        assert_eq!(regions[1].provider, ProviderId::DeepSeek);
+        assert_eq!(regions[2].provider, ProviderId::Zhipu);
+        assert!(regions.windows(2).all(|pair| pair[0].right <= pair[1].left));
+        assert!(regions.iter().all(|region| region.right > region.left));
     }
 }
