@@ -427,6 +427,14 @@ fn guarded(tick: impl FnOnce(), on_panic: impl FnOnce()) {
     }
 }
 
+fn taskbar_refresh_policy(interval: Duration) -> schedule::RefreshPolicy {
+    schedule::RefreshPolicy {
+        interval,
+        idle_multiplier: 1,
+        ..Default::default()
+    }
+}
+
 /// 一轮调度。
 ///
 /// 拆出来只为让 [`spawn_refresh_loop`] 能整轮 `catch_unwind`。
@@ -446,10 +454,7 @@ fn refresh_tick<R: Runtime>(
 
     let mut any_due = false;
     for p in config.enabled() {
-        let policy = schedule::RefreshPolicy {
-            interval: config.refresh.interval(),
-            ..Default::default()
-        };
+        let policy = taskbar_refresh_policy(config.refresh.interval());
         let st = state_map.entry(p.id).or_default();
         if schedule::decide(schedule::Trigger::Scheduled, &policy, st, &cond, now)
             == schedule::Decision::Refresh
@@ -528,6 +533,49 @@ mod tests {
         let mut noted = false;
         guarded(|| {}, || noted = true);
         assert!(!noted);
+    }
+
+    #[test]
+    fn 常驻任务栏严格按设置的十分钟到点刷新() {
+        let interval = Duration::from_secs(10 * 60);
+        let policy = taskbar_refresh_policy(interval);
+        let now = chrono::Utc::now();
+        let conditions = schedule::Conditions {
+            detail_visible: false,
+            ..Default::default()
+        };
+
+        assert_eq!(policy.effective_interval(false), interval);
+
+        let before_due = schedule::RefreshState {
+            last_attempt: Some(now - chrono::Duration::seconds(599)),
+            ..Default::default()
+        };
+        assert!(matches!(
+            schedule::decide(
+                schedule::Trigger::Scheduled,
+                &policy,
+                &before_due,
+                &conditions,
+                now
+            ),
+            schedule::Decision::Skip(schedule::SkipReason::NotDue { .. })
+        ));
+
+        let due = schedule::RefreshState {
+            last_attempt: Some(now - chrono::Duration::seconds(600)),
+            ..Default::default()
+        };
+        assert_eq!(
+            schedule::decide(
+                schedule::Trigger::Scheduled,
+                &policy,
+                &due,
+                &conditions,
+                now
+            ),
+            schedule::Decision::Refresh
+        );
     }
 
     #[test]

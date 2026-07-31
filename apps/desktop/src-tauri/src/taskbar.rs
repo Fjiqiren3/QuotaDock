@@ -25,7 +25,7 @@ const HEIGHT: f64 = 40.0;
 const GAP: i32 = 6;
 const HORIZONTAL_PADDING: f64 = 10.0;
 const QUOTA_COLUMN_WIDTH: f64 = 134.0;
-const BALANCE_COLUMN_WIDTH: f64 = 108.0;
+const BALANCE_COLUMN_WIDTH: f64 = 86.0;
 const RING_QUOTA_COLUMN_WIDTH: f64 = 115.0;
 const RING_BALANCE_COLUMN_WIDTH: f64 = 104.0;
 
@@ -346,5 +346,18 @@ mod tests {
 
         assert!(rings_width < bars_width);
         assert!(rings_width <= 344.0);
+    }
+
+    #[test]
+    fn bars_balance_column_does_not_leave_excessive_trailing_space() {
+        assert!(BALANCE_COLUMN_WIDTH <= 88.0);
+        assert_eq!(
+            column_width(TaskbarStyle::Bars, ProviderId::DeepSeek),
+            BALANCE_COLUMN_WIDTH
+        );
+        assert_eq!(
+            column_width(TaskbarStyle::Rings, ProviderId::DeepSeek),
+            RING_BALANCE_COLUMN_WIDTH
+        );
     }
 }
