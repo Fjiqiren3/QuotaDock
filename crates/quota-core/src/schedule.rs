@@ -20,9 +20,9 @@ pub const MAX_USER_INTERVAL: Duration = Duration::from_secs(1440 * 60);
 
 /// 默认刷新间隔。
 ///
-/// 20 分钟而不是 10：10 分钟去查一个 5 小时窗口意义不大，
-/// 而且对未公开接口不必要地增加请求量（§11、§17.2）。
-pub const DEFAULT_INTERVAL: Duration = Duration::from_secs(20 * 60);
+/// 新安装默认 10 分钟。用户仍可在设置里改为 5–1440 分钟，
+/// 各厂商自己的最小间隔与退避规则继续优先生效（§11、§17.2）。
+pub const DEFAULT_INTERVAL: Duration = Duration::from_secs(10 * 60);
 
 /// 启动后的短延迟，避免系统登录时立即竞争网络（§11）。
 pub const STARTUP_DELAY: Duration = Duration::from_secs(20);
@@ -232,6 +232,12 @@ mod tests {
 
     fn now() -> DateTime<Utc> {
         DateTime::from_timestamp(1_768_464_000, 0).expect("固定时间戳")
+    }
+
+    #[test]
+    fn 新安装默认每十分钟刷新() {
+        assert_eq!(DEFAULT_INTERVAL, Duration::from_secs(10 * 60));
+        assert_eq!(RefreshPolicy::default().interval, DEFAULT_INTERVAL);
     }
 
     fn err(cat: ErrorCategory) -> ProviderError {
