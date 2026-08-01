@@ -333,6 +333,22 @@ function General({
       </div>
 
       <div className="field">
+        <span className="label">悬浮信息</span>
+        <label>
+          <input
+            type="checkbox"
+            checked={config.merge_tooltips}
+            onChange={async (e) => {
+              await api.setMergeTooltips(e.target.checked);
+              onChanged();
+            }}
+          />
+          合并厂商悬浮信息
+        </label>
+        <span className="hint">开启后，停在任意厂商区域都会显示全部已启用厂商</span>
+      </div>
+
+      <div className="field">
         <span className="label">开机启动</span>
         <label>
           <input

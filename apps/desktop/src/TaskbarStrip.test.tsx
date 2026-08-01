@@ -15,6 +15,7 @@ let config: ConfigView = {
   language: "zh-CN",
   tray_display: "percent",
   taskbar_style: "bars",
+  merge_tooltips: false,
   start_at_login: false,
   proxy_mode: "system",
   recovered_backup: null,

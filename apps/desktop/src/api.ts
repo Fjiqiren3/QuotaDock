@@ -66,6 +66,7 @@ export interface ConfigView {
   language: string;
   tray_display: TrayDisplay;
   taskbar_style: TaskbarStyle;
+  merge_tooltips: boolean;
   start_at_login: boolean;
   proxy_mode: string;
   /** 非空表示配置文件曾损坏、已恢复默认值，备份留在这个路径。 */
@@ -86,6 +87,8 @@ export const api = {
   setTrayDisplay: (mode: TrayDisplay) => invoke<void>("set_tray_display", { mode }),
   setTaskbarStyle: (style: TaskbarStyle) =>
     invoke<void>("set_taskbar_style", { style }),
+  setMergeTooltips: (enabled: boolean) =>
+    invoke<void>("set_merge_tooltips", { enabled }),
 
   /** 保存并**立即验证**。返回本次验证的结果，供界面当场显示。 */
   setSecret: (id: string, site: string, secret: string) =>

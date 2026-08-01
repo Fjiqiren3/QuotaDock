@@ -262,10 +262,7 @@ unsafe fn update_provider_tooltips(
     let scale = height as f64 / 40.0;
     for region in taskbar::provider_regions(config, content_widths) {
         let (slot, id) = tooltip_slot(region.provider);
-        let snapshot = snapshots
-            .iter()
-            .find(|snapshot| snapshot.provider_id == region.provider);
-        texts[slot] = provider_tooltip_text(region.provider, snapshot)
+        texts[slot] = tooltip_text_for_region(config, snapshots, region.provider)
             .encode_utf16()
             .chain(std::iter::once(0))
             .collect();
@@ -334,6 +331,30 @@ fn provider_tooltip_text(provider: ProviderId, snapshot: Option<&ProviderSnapsho
         lines.push(format!("{label}：{value}，{reset}"));
     }
     lines.join("\r\n")
+}
+
+fn tooltip_text_for_region(
+    config: &Config,
+    snapshots: &[ProviderSnapshot],
+    provider: ProviderId,
+) -> String {
+    if !config.appearance.merge_tooltips {
+        let snapshot = snapshots
+            .iter()
+            .find(|snapshot| snapshot.provider_id == provider);
+        return provider_tooltip_text(provider, snapshot);
+    }
+
+    config
+        .enabled()
+        .map(|enabled| {
+            let snapshot = snapshots
+                .iter()
+                .find(|snapshot| snapshot.provider_id == enabled.id);
+            provider_tooltip_text(enabled.id, snapshot)
+        })
+        .collect::<Vec<_>>()
+        .join("\r\n\r\n")
 }
 
 pub fn is_created() -> bool {
@@ -650,6 +671,7 @@ fn draw_provider(
             20.0 * scale,
             17.0 * scale,
             seven,
+            scale,
         )?;
         draw_ring(
             target,
@@ -657,6 +679,7 @@ fn draw_provider(
             20.0 * scale,
             13.0 * scale,
             five,
+            scale,
         )?;
     }
 
@@ -789,6 +812,7 @@ fn draw_ring(
     cy: f32,
     radius: f32,
     percent: Option<f32>,
+    scale: f32,
 ) -> WinResult<()> {
     let track = brush(target, 0x536576, 0.85)?;
     let progress = brush(
@@ -802,7 +826,7 @@ fn draw_ring(
         radiusY: radius,
     };
     unsafe {
-        target.DrawEllipse(&ellipse, &track, 2.0, None);
+        target.DrawEllipse(&ellipse, &track, scaled_ring_stroke(2.0, scale), None);
     }
     if let Some(value) = percent {
         // Direct2D 1.0 没有圆弧便捷方法；以短线段逼近，40px 下比几何路径更轻。
@@ -817,11 +841,15 @@ fn draw_ring(
                 cy + radius * a1.sin(),
                 cx + radius * a2.cos(),
                 cy + radius * a2.sin(),
-                2.2,
+                scaled_ring_stroke(2.2, scale),
             );
         }
     }
     Ok(())
+}
+
+fn scaled_ring_stroke(base_width: f32, scale: f32) -> f32 {
+    base_width * scale
 }
 
 fn ring_line(
@@ -1109,6 +1137,12 @@ mod tests {
     }
 
     #[test]
+    fn 百分之一百五缩放时双环线宽同步放大() {
+        assert_eq!(scaled_ring_stroke(2.0, 1.5), 3.0);
+        assert!((scaled_ring_stroke(2.2, 1.5) - 3.3).abs() < 0.0001);
+    }
+
+    #[test]
     fn 未配置时左右键都进入设置_配置后左右键各有用途() {
         assert_eq!(
             action_for_mouse(WM_LBUTTONUP, false),
@@ -1172,6 +1206,21 @@ mod tests {
             assert!(text.contains(expected));
             assert!(others.iter().all(|other| !text.contains(other)));
         }
+    }
+
+    #[test]
+    fn 开启合并后任意厂商区域都显示全部厂商() {
+        let mut config = Config::default();
+        config.providers[0].enabled = true;
+        config.providers[1].enabled = true;
+        config.appearance.merge_tooltips = true;
+
+        let kimi = tooltip_text_for_region(&config, &[], ProviderId::KimiCode);
+        let deepseek = tooltip_text_for_region(&config, &[], ProviderId::DeepSeek);
+        assert_eq!(kimi, deepseek);
+        assert!(kimi.contains("Kimi"));
+        assert!(kimi.contains("DeepSeek"));
+        assert!(!kimi.contains("智谱"));
     }
 
     #[test]

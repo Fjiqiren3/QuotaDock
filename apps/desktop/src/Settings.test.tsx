@@ -27,6 +27,7 @@ describe("设置确认", () => {
           language: "system",
           tray_display: "app_icon",
           taskbar_style: "bars",
+          merge_tooltips: false,
           start_at_login: false,
           proxy_mode: "environment",
           recovered_backup: null,
@@ -51,5 +52,16 @@ describe("设置确认", () => {
     });
     expect(alert).toHaveBeenCalledWith("刷新间隔不能低于 5 分钟，已自动设为 5 分钟");
     alert.mockRestore();
+  });
+
+  it("可以选择合并任务栏悬浮信息", async () => {
+    render(<Settings messages={{}} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "常规" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "合并厂商悬浮信息" }));
+
+    await waitFor(() => {
+      expect(mocks.invoke).toHaveBeenCalledWith("set_merge_tooltips", { enabled: true });
+    });
   });
 });

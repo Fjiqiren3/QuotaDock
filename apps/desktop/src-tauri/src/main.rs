@@ -102,6 +102,7 @@ fn main() {
             commands::set_interval,
             commands::set_tray_display,
             commands::set_taskbar_style,
+            commands::set_merge_tooltips,
             commands::get_autostart,
             commands::set_autostart,
             commands::set_secret,

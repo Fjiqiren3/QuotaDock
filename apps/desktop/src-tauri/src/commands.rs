@@ -95,6 +95,7 @@ pub struct ConfigView {
     pub tray_display: String,
     /// `bars` 或 `rings`，见 [`quota_core::TaskbarStyle`]。
     pub taskbar_style: String,
+    pub merge_tooltips: bool,
     pub start_at_login: bool,
     pub proxy_mode: String,
     /// 配置文件曾损坏并已恢复默认值时，这里是备份路径，供界面提示用户。
@@ -242,6 +243,7 @@ pub fn get_config(state: State<'_, AppState>) -> ConfigView {
         // `statusonly`，和配置文件里的 `status_only` 对不上。
         tray_display: c.appearance.tray.as_str().to_owned(),
         taskbar_style: c.appearance.taskbar_style.as_str().to_owned(),
+        merge_tooltips: c.appearance.merge_tooltips,
         start_at_login: c.start_at_login,
         proxy_mode: match c.network.proxy {
             quota_core::config::ProxyMode::Environment => "environment",
@@ -356,6 +358,20 @@ pub fn set_taskbar_style(
     let style = quota_core::TaskbarStyle::parse(&style).ok_or("unknown taskbar style")?;
     let mut c = state.config();
     c.appearance.taskbar_style = style;
+    state.set_config(c)?;
+    #[cfg(target_os = "windows")]
+    crate::taskbar::sync(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_merge_tooltips(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    let mut c = state.config();
+    c.appearance.merge_tooltips = enabled;
     state.set_config(c)?;
     #[cfg(target_os = "windows")]
     crate::taskbar::sync(&app);
