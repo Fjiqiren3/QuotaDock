@@ -95,6 +95,7 @@ pub struct ConfigView {
     pub tray_display: String,
     /// `bars` 或 `rings`，见 [`quota_core::TaskbarStyle`]。
     pub taskbar_style: String,
+    pub merge_tooltips: bool,
     pub start_at_login: bool,
     pub proxy_mode: String,
     /// 配置文件曾损坏并已恢复默认值时，这里是备份路径，供界面提示用户。
@@ -211,8 +212,13 @@ pub fn get_snapshots(state: State<'_, AppState>) -> Vec<SnapshotView> {
 }
 
 #[tauri::command]
-pub fn refresh_now(state: State<'_, AppState>) -> Result<Vec<SnapshotView>, String> {
-    state.refresh().map(|v| v.iter().map(to_view).collect())
+pub fn refresh_now(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<SnapshotView>, String> {
+    let snapshots = state.refresh()?;
+    crate::update_tray(&app);
+    Ok(snapshots.iter().map(to_view).collect())
 }
 
 #[tauri::command]
@@ -237,6 +243,7 @@ pub fn get_config(state: State<'_, AppState>) -> ConfigView {
         // `statusonly`，和配置文件里的 `status_only` 对不上。
         tray_display: c.appearance.tray.as_str().to_owned(),
         taskbar_style: c.appearance.taskbar_style.as_str().to_owned(),
+        merge_tooltips: c.appearance.merge_tooltips,
         start_at_login: c.start_at_login,
         proxy_mode: match c.network.proxy {
             quota_core::config::ProxyMode::Environment => "environment",
@@ -311,9 +318,20 @@ pub fn set_primary(
 
 #[tauri::command]
 pub fn set_interval(state: State<'_, AppState>, minutes: u64) -> Result<(), String> {
+    validate_interval_minutes(minutes)?;
     let mut c = state.config();
     c.refresh.interval_secs = minutes.saturating_mul(60);
     state.set_config(c)
+}
+
+fn validate_interval_minutes(minutes: u64) -> Result<(), String> {
+    if minutes < 5 {
+        return Err("刷新间隔不能低于 5 分钟".to_string());
+    }
+    if minutes > 1440 {
+        return Err("刷新间隔不能高于 1440 分钟".to_string());
+    }
+    Ok(())
 }
 
 /// 切换托盘图标显示什么（阶段 D 退出标准：显示模式必须能关）。
@@ -340,6 +358,20 @@ pub fn set_taskbar_style(
     let style = quota_core::TaskbarStyle::parse(&style).ok_or("unknown taskbar style")?;
     let mut c = state.config();
     c.appearance.taskbar_style = style;
+    state.set_config(c)?;
+    #[cfg(target_os = "windows")]
+    crate::taskbar::sync(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_merge_tooltips(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    let mut c = state.config();
+    c.appearance.merge_tooltips = enabled;
     state.set_config(c)?;
     #[cfg(target_os = "windows")]
     crate::taskbar::sync(&app);
@@ -581,5 +613,14 @@ mod tests {
         assert!(!should_refresh_after_provider_change(true, true));
         assert!(!should_refresh_after_provider_change(true, false));
         assert!(!should_refresh_after_provider_change(false, false));
+    }
+
+    #[test]
+    fn 低于五分钟的刷新间隔会明确拒绝() {
+        assert_eq!(
+            validate_interval_minutes(4),
+            Err("刷新间隔不能低于 5 分钟".to_string())
+        );
+        assert!(validate_interval_minutes(5).is_ok());
     }
 }

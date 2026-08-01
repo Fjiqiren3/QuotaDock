@@ -1,110 +1,84 @@
 # QuotaDock
 
-> 把 AI 额度放在系统栏里。
+> 把 AI 套餐额度放在任务栏里。
 
-常驻系统栏的 AI 服务额度与余额助手。1.0 首发平台为 **Windows**，
-不打开网页或控制台就能查看多个 AI 服务的套餐额度、账户余额和重置时间。
+QuotaDock 是一款 Windows 桌面工具：在任务栏常驻显示常用 AI 服务的套餐额度与账户余额，无需打开网页或终端即可查看。数据由你的电脑直接向服务商查询，凭据仅保存在 Windows 凭据管理器中。
 
-## 当前状态
+目前支持 **Kimi Code**、**DeepSeek** 和 **智谱 Coding Plan**。
 
-**Windows 桌面壳与固定任务栏额度条已实现（2026-07-28）。**
+## 预览
 
-Windows 启动后会在通知区域左侧固定显示已勾选厂商：Kimi 与智谱显示
-5h/7d 已使用比例，DeepSeek 显示余额。悬停厂商列可查看重置时间。
-窗口宽度随启用厂商数量变化；托盘图标保留为详情、设置、刷新和退出入口。
+可在设置中切换两种任务栏样式；仅显示你启用的厂商。
 
-1.0 **不发布 Linux 桌面应用**：阶段 B.5 实测 WebKitGTK 关窗后仍驻留 221 MB
-（Windows/WebView2 仅 27 MB），详见
-[phase-b5-results.md](docs/testing/phase-b5-results.md) 与 PROJECT_PLAN.md §18.13。
-移出的是发布，不是开发——开发机与 CI 的核心测试仍在 Linux 上。
+| 横向血条 | 双层圆环 |
+| --- | --- |
+| ![横向血条样式](docs/assets/taskbar-bars.png) | ![双层圆环样式](docs/assets/taskbar-rings.png) |
+| Kimi / 智谱显示 5h、7d 已用比例；DeepSeek 显示余额。 | 以双层圆环显示 5h、7d 已用比例，支持 Windows DPI 缩放。 |
 
-三家厂商的接口契约均已用真实凭据实测确认（阶段 0）。技术路线
-Rust + Tauri 2 + React/TS 已批准（§18.1）并通过阶段 B.5 的内存检查点验证。
-共享核心已完成，桌面界面开发中。
+## 功能
 
-完整规划见 [PROJECT_PLAN.md](PROJECT_PLAN.md)，阶段 0 结论见其第 7 节，
-决策记录见第 18 节。
+- 固定显示在 Windows 任务栏，透明背景，点击任务栏后仍会自动恢复显示。
+- Kimi Code、智谱 Coding Plan：显示 5 小时与 7 天额度的**已使用比例**；悬浮可查看重置时间。
+- DeepSeek：显示账户余额。
+- 可切换横向血条或双层圆环样式；圆环线宽会随 Windows 缩放比例同步调整。
+- 可选择“合并厂商悬浮信息”：停在任一厂商区域即可查看全部已启用厂商。
+- 右键任务栏额度条可立即刷新、打开设置或退出。
+- 可设置 5–1440 分钟的刷新间隔，默认 10 分钟；启用厂商后立即刷新一次。
+- 独立托盘图标，可选择软件图标、百分比数字或仅状态。
+- 首次启动会自动打开设置；未配置厂商时点击任务栏额度条也会进入设置。
 
-## 结构
+## 使用方法
 
-```text
-crates/                统一 workspace，无一依赖 GUI
-  quota-core/          数据模型、错误分类、刷新调度、缓存
-  quota-providers/     三家厂商的响应分类与解析。不发起网络请求。
-  quota-secrets/       凭据存储抽象。平台后端在 feature 后面，默认关闭。
-apps/desktop/          Tauri 外壳，**刻意排除在主 workspace 之外**
-docs/
-  architecture/        数据模型、厂商接口与错误语义清单
-  product/             三端界面草图
-  testing/             阶段 0 实测指南
-fixtures/              去敏后的接口响应样本 + provenance 清单
-tools/phase0-probe/    阶段 0 探测器与接口金丝雀（Node，零依赖）
-tools/memcheck/        阶段 B.5 的资源测量脚本
+1. 下载并运行 Windows 版 `QuotaDock-Windows-native-preview.exe`。
+2. 第一次启动会打开“设置”；在“厂商”页勾选需要的服务并填写 API Key。
+3. 在“常规”页选择任务栏样式、刷新间隔和悬浮提示行为。
+4. 点击右下角“确定”关闭设置。额度条会固定在任务栏通知区域左侧。
+
+右键额度条可手动刷新；左键点击已配置的额度条可打开详情。
+
+## 隐私与数据
+
+- 不需要 QuotaDock 账号，也没有中转服务器。
+- 请求从本机直接发送给服务商接口。
+- API Key / Token 只保存到 Windows Credential Manager；应用不会把它们写入配置文件、日志或诊断信息。
+- 不收集提示词、对话、代码或遥测数据。
+
+## 兼容性与说明
+
+- 当前正式支持 Windows 10 / 11（x64）。
+- Kimi Code 的额度接口并非公开文档接口，可能随服务端变动；可在设置中单独关闭。
+- 智谱的 5 小时窗口未提供重置时间时，界面会明确显示“接口未提供”。
+- macOS 与 Linux 的核心逻辑已保留，但桌面外壳尚未作为发布版本提供。
+
+## 本地构建
+
+环境：Rust stable、Node.js 20+、Windows 10/11 与 WebView2 Runtime。
+
+```powershell
+git clone https://github.com/xiaojian94xiaojian/QuotaDock.git
+cd QuotaDock\apps\desktop
+npm ci
+npm run build
+cd src-tauri
+cargo build --release --features custom-protocol
 ```
 
-两条贯穿始终的分层：
+产物位于 `apps/desktop/src-tauri/target/release/quotadock-shell.exe`。
 
-- **`quota-providers` 的输入是已经拿到的响应而不是 URL**，因此全部解析逻辑
-  都能仅凭 fixture 测试——无需网络、无需凭据、无需桌面会话。
-- **桌面外壳不在主 workspace 里**，它需要 WebKitGTK / GTK 等系统依赖而核心
-  crate 一个都不需要。于是 `cargo test --workspace` 在任何机器上都能跑，
-  包括没有图形环境的 CI。
+运行测试：
 
-```bash
-cargo test --workspace        # 56 项，无需任何系统依赖
-cargo run -p quota-providers --example diag   # 逐份验证 fixture
+```powershell
+cargo test --workspace
+cd apps\desktop
+npm test -- --run
+cd src-tauri
+cargo test
 ```
 
-构建桌面外壳需要额外的系统依赖，见
-[PROJECT_PLAN.md §15](PROJECT_PLAN.md)。
+## 开源许可
 
-## 本地优先
+[Apache License 2.0](LICENSE)。
 
-- 不需要 QuotaDock 账号，没有中转服务器。
-- 额度请求由你的电脑直接发往厂商接口。
-- API Key / Token 只保存在操作系统的安全凭据存储中
-  （Windows Credential Manager / macOS Keychain / Linux Secret Service）。
-- 不收集提示词、对话或代码内容，默认不启用遥测。
+## 致谢
 
-## 数据来源与公开程度
-
-| 厂商 | 数据 | 接口公开程度 |
-| --- | --- | --- |
-| DeepSeek | 账户余额 | 官方文档在册 |
-| 智谱 Coding Plan | 5 小时 / 周额度 | 无 API 文档，但厂商发布了使用同一接口的官方插件 |
-| Kimi Code | 5 小时 / 7 天额度 | **未公开接口**，来自社区逆向，可能随时失效 |
-
-三家凭据均为静态 API Key，不涉及 OAuth 或 token 刷新。
-智谱的 5 小时窗口不提供重置时间，界面上会显示为「接口未提供」而不是留空或推算。
-
-Kimi Code 的数据来源为非公开接口，可在设置中单独关闭。若厂商后续提供官方接口，
-将优先切换。详见 PROJECT_PLAN.md 第 7 节。
-
-## 运行阶段 0 探测
-
-用于实测三家接口的鉴权方式与响应结构，产出 fixture。需要你自己的凭据。
-
-```bash
-cd tools/phase0-probe
-cp .env.example .env      # 填入你自己的 key
-node probe.mjs
-```
-
-详见 [docs/testing/phase0.md](docs/testing/phase0.md)。
-
-测试：
-
-```bash
-node --test tools/phase0-probe/sanitize.test.mjs    # 脱敏与凭据防泄漏
-node --test tools/phase0-probe/providers.test.mjs   # 错误分类器与窗口分析契约
-node tools/phase0-probe/canary.mjs                  # 接口金丝雀：fixture 是否仍匹配现实
-```
-
-前两项不需要凭据。金丝雀需要凭据，无凭据时跳过而非失败。
-
-探测工具不会打印、不会落盘、不会提交任何凭据。原始响应写入被 `.gitignore`
-排除的 `raw/` 目录，只有脱敏后的 fixture 才会进入 `fixtures/`。
-
-## 许可证
-
-待定。见 PROJECT_PLAN.md §18.10（当前建议 Apache-2.0，尚未确认）。
+QuotaDock 使用 Rust、Tauri 2、React 与 Direct2D / DirectWrite 构建。

@@ -12,7 +12,7 @@ use windows::{
         Foundation::{HWND, RECT},
         UI::WindowsAndMessaging::{
             FindWindowExW, FindWindowW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect,
-            SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT, GWL_EXSTYLE, HWND_TOPMOST,
+            IsZoomed, SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT, GWL_EXSTYLE, HWND_TOPMOST,
             SWP_NOACTIVATE, SWP_SHOWWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
         },
     },
@@ -24,12 +24,85 @@ pub const WINDOW_LABEL: &str = "taskbar";
 const HEIGHT: f64 = 40.0;
 const GAP: i32 = 6;
 const HORIZONTAL_PADDING: f64 = 10.0;
+const SEPARATOR_GAP: f64 = 7.0;
 const QUOTA_COLUMN_WIDTH: f64 = 134.0;
-const BALANCE_COLUMN_WIDTH: f64 = 108.0;
+const BALANCE_COLUMN_WIDTH: f64 = 86.0;
+const BALANCE_VALUES_OFFSET: f64 = 31.0;
+const BALANCE_RIGHT_PADDING: f64 = 9.0;
+const RING_BALANCE_VALUES_OFFSET: f64 = 30.0;
+const RING_BALANCE_RIGHT_PADDING: f64 = 7.0;
 const RING_QUOTA_COLUMN_WIDTH: f64 = 115.0;
 const RING_BALANCE_COLUMN_WIDTH: f64 = 104.0;
+const BAR_QUOTA_RIGHT_PADDING: f64 = 9.0;
+const RING_QUOTA_RIGHT_PADDING: f64 = 8.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RendererMode {
+    Native,
+    WebView,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ProviderContentWidths {
+    pub kimi: f64,
+    pub deepseek: f64,
+    pub zhipu: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ProviderRegion {
+    pub provider: ProviderId,
+    pub left: f64,
+    pub right: f64,
+}
+
+impl ProviderContentWidths {
+    pub(crate) fn get(self, provider: ProviderId) -> f64 {
+        match provider {
+            ProviderId::KimiCode => self.kimi,
+            ProviderId::DeepSeek => self.deepseek,
+            ProviderId::Zhipu => self.zhipu,
+        }
+    }
+}
+
+pub(crate) fn fallback_content_widths(style: TaskbarStyle) -> ProviderContentWidths {
+    match style {
+        TaskbarStyle::Bars => ProviderContentWidths {
+            kimi: QUOTA_COLUMN_WIDTH - BALANCE_VALUES_OFFSET - BAR_QUOTA_RIGHT_PADDING,
+            deepseek: BALANCE_COLUMN_WIDTH - BALANCE_VALUES_OFFSET - BALANCE_RIGHT_PADDING,
+            zhipu: QUOTA_COLUMN_WIDTH - BALANCE_VALUES_OFFSET - BAR_QUOTA_RIGHT_PADDING,
+        },
+        TaskbarStyle::Rings => ProviderContentWidths {
+            kimi: RING_QUOTA_COLUMN_WIDTH - 43.0 - RING_QUOTA_RIGHT_PADDING,
+            deepseek: RING_BALANCE_COLUMN_WIDTH
+                - RING_BALANCE_VALUES_OFFSET
+                - RING_BALANCE_RIGHT_PADDING,
+            zhipu: RING_QUOTA_COLUMN_WIDTH - 43.0 - RING_QUOTA_RIGHT_PADDING,
+        },
+    }
+}
+
+fn renderer_mode(value: Option<&str>) -> RendererMode {
+    if value.is_some_and(|value| value.eq_ignore_ascii_case("webview")) {
+        RendererMode::WebView
+    } else {
+        RendererMode::Native
+    }
+}
 
 pub fn create<R: Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<()> {
+    if renderer_mode(std::env::var("QUOTADOCK_TASKBAR_RENDERER").ok().as_deref())
+        == RendererMode::Native
+    {
+        crate::native_taskbar::create(app)?;
+        spawn_z_order_guard(app.clone());
+        return Ok(());
+    }
+    create_webview(app)
+}
+
+fn create_webview<R: Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<()> {
     let width = width_for(&app.state::<AppState>().config());
     let scale = app
         .primary_monitor()
@@ -79,6 +152,14 @@ pub fn create<R: Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<()> {
 
 /// 厂商勾选变化后同步窗口宽度，并重新贴到通知区域左侧。
 pub fn sync<R: Runtime>(app: &tauri::AppHandle<R>) {
+    if crate::native_taskbar::is_created() {
+        crate::native_taskbar::sync(app);
+        return;
+    }
+    sync_webview(app);
+}
+
+fn sync_webview<R: Runtime>(app: &tauri::AppHandle<R>) {
     let Some(window) = app.get_webview_window(WINDOW_LABEL) else {
         return;
     };
@@ -86,10 +167,22 @@ pub fn sync<R: Runtime>(app: &tauri::AppHandle<R>) {
 }
 
 fn width_for(config: &Config) -> f64 {
+    width_for_content(config, None)
+}
+
+fn width_for_content(config: &Config, content_widths: Option<ProviderContentWidths>) -> f64 {
     let rings = config.appearance.taskbar_style == TaskbarStyle::Rings;
+    let enabled_count = config.enabled().count();
     let columns: f64 = config
         .enabled()
         .map(|provider| match provider.id {
+            provider if content_widths.is_some() => dynamic_column_width(
+                config.appearance.taskbar_style,
+                provider,
+                content_widths
+                    .map(|widths| widths.get(provider))
+                    .unwrap_or_default(),
+            ),
             ProviderId::DeepSeek if rings => RING_BALANCE_COLUMN_WIDTH,
             ProviderId::DeepSeek => BALANCE_COLUMN_WIDTH,
             ProviderId::KimiCode | ProviderId::Zhipu if rings => RING_QUOTA_COLUMN_WIDTH,
@@ -100,20 +193,157 @@ fn width_for(config: &Config) -> f64 {
     if columns == 0.0 {
         250.0
     } else {
-        columns + HORIZONTAL_PADDING
+        columns + HORIZONTAL_PADDING + enabled_count.saturating_sub(1) as f64 * SEPARATOR_GAP
     }
+}
+
+pub(crate) fn provider_regions(
+    config: &Config,
+    content_widths: ProviderContentWidths,
+) -> Vec<ProviderRegion> {
+    let enabled: Vec<_> = config.enabled().collect();
+    let total_width = width_for_content(config, Some(content_widths));
+    let mut x = HORIZONTAL_PADDING * 0.5;
+    let mut previous_right = 0.0;
+    let last = enabled.len().saturating_sub(1);
+
+    enabled
+        .into_iter()
+        .enumerate()
+        .map(|(index, provider)| {
+            let left = previous_right;
+            if index > 0 {
+                x += SEPARATOR_GAP;
+            }
+            x += dynamic_column_width(
+                config.appearance.taskbar_style,
+                provider.id,
+                content_widths.get(provider.id),
+            );
+            let right = if index == last { total_width } else { x };
+            previous_right = right;
+            ProviderRegion {
+                provider: provider.id,
+                left,
+                right,
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn separator_gap() -> f32 {
+    SEPARATOR_GAP as f32
+}
+
+pub(crate) fn column_width(style: TaskbarStyle, provider: ProviderId) -> f64 {
+    match (style, provider) {
+        (TaskbarStyle::Rings, ProviderId::DeepSeek) => RING_BALANCE_COLUMN_WIDTH,
+        (TaskbarStyle::Rings, ProviderId::KimiCode | ProviderId::Zhipu) => RING_QUOTA_COLUMN_WIDTH,
+        (TaskbarStyle::Bars, ProviderId::DeepSeek) => BALANCE_COLUMN_WIDTH,
+        (TaskbarStyle::Bars, ProviderId::KimiCode | ProviderId::Zhipu) => QUOTA_COLUMN_WIDTH,
+    }
+}
+
+pub(crate) fn bars_balance_column_width(text_width: f64) -> f64 {
+    BALANCE_VALUES_OFFSET + text_width + BALANCE_RIGHT_PADDING
+}
+
+pub(crate) fn rings_balance_column_width(text_width: f64) -> f64 {
+    RING_BALANCE_VALUES_OFFSET + text_width + RING_BALANCE_RIGHT_PADDING
+}
+
+pub(crate) fn values_offset(style: TaskbarStyle, provider: ProviderId) -> f64 {
+    match (style, provider) {
+        (TaskbarStyle::Rings, ProviderId::DeepSeek) => RING_BALANCE_VALUES_OFFSET,
+        (TaskbarStyle::Rings, ProviderId::KimiCode | ProviderId::Zhipu) => 43.0,
+        (TaskbarStyle::Bars, _) => BALANCE_VALUES_OFFSET,
+    }
+}
+
+fn balance_column_width(style: TaskbarStyle, text_width: f64) -> f64 {
+    match style {
+        TaskbarStyle::Bars => bars_balance_column_width(text_width),
+        TaskbarStyle::Rings => rings_balance_column_width(text_width),
+    }
+}
+
+fn quota_column_width(style: TaskbarStyle, content_width: f64) -> f64 {
+    values_offset(style, ProviderId::KimiCode)
+        + content_width
+        + match style {
+            TaskbarStyle::Bars => BAR_QUOTA_RIGHT_PADDING,
+            TaskbarStyle::Rings => RING_QUOTA_RIGHT_PADDING,
+        }
+}
+
+fn dynamic_column_width(style: TaskbarStyle, provider: ProviderId, content_width: f64) -> f64 {
+    if provider == ProviderId::DeepSeek {
+        balance_column_width(style, content_width)
+    } else {
+        quota_column_width(style, content_width)
+    }
+}
+
+pub(crate) fn column_width_with_content(
+    style: TaskbarStyle,
+    provider: ProviderId,
+    content_width: f64,
+) -> f64 {
+    dynamic_column_width(style, provider, content_width)
+}
+
+pub(crate) fn physical_width<R: Runtime>(
+    app: &AppHandle<R>,
+    config: &Config,
+    content_widths: Option<ProviderContentWidths>,
+) -> i32 {
+    (width_for_content(config, content_widths) * taskbar_scale(app)) as i32
+}
+
+pub(crate) fn physical_height<R: Runtime>(app: &AppHandle<R>) -> i32 {
+    (HEIGHT * taskbar_scale(app)) as i32
+}
+
+pub(crate) fn dpi_scale<R: Runtime>(app: &AppHandle<R>) -> f64 {
+    app.primary_monitor()
+        .ok()
+        .flatten()
+        .map(|monitor| monitor.scale_factor())
+        .unwrap_or(1.0)
+}
+
+fn layout_scale(dpi_scale: f64, taskbar_thickness: Option<i32>) -> f64 {
+    taskbar_thickness
+        .filter(|thickness| *thickness > 0)
+        .map(|thickness| f64::from(thickness) / HEIGHT)
+        .unwrap_or(dpi_scale)
+        .clamp(0.75, 4.0)
+}
+
+fn taskbar_scale<R: Runtime>(app: &AppHandle<R>) -> f64 {
+    layout_scale(dpi_scale(app), unsafe { taskbar_thickness() })
+}
+
+unsafe fn taskbar_thickness() -> Option<i32> {
+    let taskbar = FindWindowW(w!("Shell_TrayWnd"), None).ok()?;
+    let mut rect = RECT::default();
+    GetWindowRect(taskbar, &mut rect).ok()?;
+    let width = rect.right - rect.left;
+    let height = rect.bottom - rect.top;
+    Some(if width >= height { height } else { width })
 }
 
 fn apply_layout<R: Runtime>(window: &tauri::WebviewWindow<R>, width: f64) {
     let Ok(hwnd) = window.hwnd() else {
         return;
     };
-    let scale = window
+    let dpi_scale = window
         .primary_monitor()
         .ok()
         .flatten()
         .map(|monitor| monitor.scale_factor())
         .unwrap_or(1.0);
+    let scale = layout_scale(dpi_scale, unsafe { taskbar_thickness() });
     let physical_width = (width * scale) as i32;
     let physical_height = (HEIGHT * scale) as i32;
 
@@ -187,6 +417,10 @@ fn hwnd_value(hwnd: HWND) -> isize {
     hwnd.0 as isize
 }
 
+fn should_treat_as_fullscreen(covers_taskbar: bool, maximized: bool) -> bool {
+    covers_taskbar && !maximized
+}
+
 unsafe fn foreground_covers_taskbar(foreground: HWND) -> bool {
     if hwnd_value(foreground) == 0 {
         return false;
@@ -201,13 +435,14 @@ unsafe fn foreground_covers_taskbar(foreground: HWND) -> bool {
     {
         return false;
     }
-    foreground_rect.left <= taskbar_rect.left
+    let covers_taskbar = foreground_rect.left <= taskbar_rect.left
         && foreground_rect.top <= taskbar_rect.top
         && foreground_rect.right >= taskbar_rect.right
-        && foreground_rect.bottom >= taskbar_rect.bottom
+        && foreground_rect.bottom >= taskbar_rect.bottom;
+    should_treat_as_fullscreen(covers_taskbar, IsZoomed(foreground).as_bool())
 }
 
-unsafe fn taskbar_position(width: i32, height: i32) -> Option<(HWND, i32, i32)> {
+pub(crate) unsafe fn taskbar_position(width: i32, height: i32) -> Option<(HWND, i32, i32)> {
     let taskbar = FindWindowW(w!("Shell_TrayWnd"), None).ok()?;
     let mut taskbar_rect = RECT::default();
     GetWindowRect(taskbar, &mut taskbar_rect).ok()?;
@@ -250,6 +485,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn 默认使用原生任务栏渲染器并允许显式回退_webview() {
+        assert_eq!(renderer_mode(None), RendererMode::Native);
+        assert_eq!(
+            renderer_mode(Some("webview")),
+            RendererMode::WebView,
+            "保留旧实现作为验收失败时的应急回退"
+        );
+    }
+
+    #[test]
     fn 前台窗口切换后恢复任务栏额度条层级() {
         assert!(should_reassert_for_foreground_change(10, 20, false));
     }
@@ -265,6 +510,18 @@ mod tests {
     }
 
     #[test]
+    fn 最大化窗口即使矩形覆盖任务栏也不按真全屏处理() {
+        assert!(!should_treat_as_fullscreen(true, true));
+        assert!(should_treat_as_fullscreen(true, false));
+    }
+
+    #[test]
+    fn 高分屏布局优先适配任务栏真实厚度() {
+        assert_eq!(layout_scale(1.5, Some(72)), 1.8);
+        assert_eq!(layout_scale(1.5, None), 1.5);
+    }
+
+    #[test]
     fn 三家厂商的环形布局比血条布局更紧凑() {
         let mut config = Config::default();
         for provider in &mut config.providers {
@@ -277,6 +534,126 @@ mod tests {
         let rings_width = width_for(&config);
 
         assert!(rings_width < bars_width);
-        assert!(rings_width <= 344.0);
+        assert!(rings_width <= 360.0);
+    }
+
+    #[test]
+    fn bars_balance_column_does_not_leave_excessive_trailing_space() {
+        assert!(BALANCE_COLUMN_WIDTH <= 88.0);
+        assert_eq!(
+            column_width(TaskbarStyle::Bars, ProviderId::DeepSeek),
+            BALANCE_COLUMN_WIDTH
+        );
+        assert_eq!(
+            column_width(TaskbarStyle::Rings, ProviderId::DeepSeek),
+            RING_BALANCE_COLUMN_WIDTH
+        );
+    }
+
+    #[test]
+    fn 血条余额列按文字宽度增长且左右留白对称() {
+        let short = bars_balance_column_width(40.0);
+        let long = bars_balance_column_width(64.0);
+
+        assert!(long > short);
+        assert_eq!(short - BALANCE_VALUES_OFFSET - 40.0, BALANCE_RIGHT_PADDING);
+        assert_eq!(long - BALANCE_VALUES_OFFSET - 64.0, BALANCE_RIGHT_PADDING);
+    }
+
+    #[test]
+    fn 圈模式余额列也按文字宽度增长且左右留白对称() {
+        let short = rings_balance_column_width(40.0);
+        let long = rings_balance_column_width(64.0);
+
+        assert!(long > short);
+        assert_eq!(
+            short - RING_BALANCE_VALUES_OFFSET - 40.0,
+            RING_BALANCE_RIGHT_PADDING
+        );
+        assert_eq!(
+            long - RING_BALANCE_VALUES_OFFSET - 64.0,
+            RING_BALANCE_RIGHT_PADDING
+        );
+    }
+
+    #[test]
+    fn 圈模式_deepseek_图标到余额的间距与血条模式一致() {
+        let bars_icon_right = 24.0;
+        let rings_icon_right = 23.0;
+
+        assert_eq!(
+            BALANCE_VALUES_OFFSET - bars_icon_right,
+            RING_BALANCE_VALUES_OFFSET - rings_icon_right
+        );
+    }
+
+    #[test]
+    fn kimi与智谱两种模式都按内容宽度增长且左右留白对称() {
+        for (style, values_offset, right_padding) in [
+            (
+                TaskbarStyle::Bars,
+                BALANCE_VALUES_OFFSET,
+                BAR_QUOTA_RIGHT_PADDING,
+            ),
+            (TaskbarStyle::Rings, 43.0, RING_QUOTA_RIGHT_PADDING),
+        ] {
+            let short = quota_column_width(style, 60.0);
+            let long = quota_column_width(style, 86.0);
+
+            assert!(long > short, "{style:?} 应随内容增长");
+            assert_eq!(short - values_offset - 60.0, right_padding);
+            assert_eq!(long - values_offset - 86.0, right_padding);
+        }
+    }
+
+    #[test]
+    fn 多厂商总宽度包含每条分割线后的间距() {
+        let mut config = Config::default();
+        for provider in &mut config.providers {
+            provider.enabled = true;
+        }
+        let widths = ProviderContentWidths {
+            kimi: 80.0,
+            deepseek: 40.0,
+            zhipu: 70.0,
+        };
+        let columns: f64 = config
+            .enabled()
+            .map(|provider| {
+                dynamic_column_width(
+                    config.appearance.taskbar_style,
+                    provider.id,
+                    widths.get(provider.id),
+                )
+            })
+            .sum();
+
+        assert_eq!(
+            width_for_content(&config, Some(widths)),
+            columns + HORIZONTAL_PADDING + 2.0 * SEPARATOR_GAP
+        );
+    }
+
+    #[test]
+    fn 每个厂商拥有互不重叠的独立悬浮区域() {
+        let mut config = Config::default();
+        for provider in &mut config.providers {
+            provider.enabled = true;
+        }
+        let regions = provider_regions(
+            &config,
+            ProviderContentWidths {
+                kimi: 80.0,
+                deepseek: 40.0,
+                zhipu: 70.0,
+            },
+        );
+
+        assert_eq!(regions.len(), 3);
+        assert_eq!(regions[0].provider, ProviderId::KimiCode);
+        assert_eq!(regions[1].provider, ProviderId::DeepSeek);
+        assert_eq!(regions[2].provider, ProviderId::Zhipu);
+        assert!(regions.windows(2).all(|pair| pair[0].right <= pair[1].left));
+        assert!(regions.iter().all(|region| region.right > region.left));
     }
 }

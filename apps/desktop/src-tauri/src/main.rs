@@ -32,12 +32,14 @@ compile_error!(
 );
 
 mod commands;
+#[cfg(target_os = "windows")]
+mod native_taskbar;
 mod state;
 #[cfg(target_os = "windows")]
 mod taskbar;
 mod tray;
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use quota_core::{schedule, summary, LockError};
@@ -74,6 +76,13 @@ fn app_tray_icon() -> Image<'static> {
 /// 初值取 [`tray::FALLBACK_SIZE`]：万一显示器查询失败，
 /// 宁可画大了被系统缩小，也不要画小了被放大。
 static ICON_SIZE: AtomicU32 = AtomicU32::new(tray::FALLBACK_SIZE);
+/// 只有托盘菜单“退出”会置位。关闭详情/设置窗口只是销毁按需 WebView，
+/// 不能让没有 Tauri 常驻窗口的原生任务栏版本跟着结束进程。
+static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+fn should_prevent_exit(quit_requested: bool) -> bool {
+    !quit_requested
+}
 
 fn main() {
     tauri::Builder::default()
@@ -93,6 +102,7 @@ fn main() {
             commands::set_interval,
             commands::set_tray_display,
             commands::set_taskbar_style,
+            commands::set_merge_tooltips,
             commands::get_autostart,
             commands::set_autostart,
             commands::set_secret,
@@ -102,6 +112,7 @@ fn main() {
         ])
         .setup(|app| {
             let paths = resolve_paths(app.handle());
+            let first_run = !paths.config.exists();
 
             // 单实例锁（§6.1）。已有实例在跑时**静默退出**而不是报错——
             // 用户点了两次图标，期望是看到窗口，不是看到一个错误框。
@@ -131,13 +142,25 @@ fn main() {
             // 启动时先按「尚未刷新」画一次，避免托盘先显示默认图标再跳变。
             update_tray(app.handle());
             spawn_refresh_loop(app.handle().clone());
+            let has_enabled_provider = app.state::<AppState>().config().enabled().next().is_some();
+            if should_open_onboarding(first_run, has_enabled_provider) {
+                show_settings(app.handle());
+            }
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("构建 Tauri 应用失败")
-        // 固定栏窗口常驻，因此销毁详情/设置窗不会触发应用退出。这里不能再
-        // prevent_exit，否则托盘菜单显式调用 app.exit(0) 也会被一起拦截。
-        .run(|_, _| {});
+        .run(|_, event| {
+            if let tauri::RunEvent::ExitRequested { api, .. } = event {
+                if should_prevent_exit(QUIT_REQUESTED.load(Ordering::Acquire)) {
+                    api.prevent_exit();
+                }
+            }
+        });
+}
+
+fn should_open_onboarding(first_run: bool, has_enabled_provider: bool) -> bool {
+    first_run && !has_enabled_provider
 }
 
 /// 选择凭据后端。
@@ -200,8 +223,8 @@ fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let refresh = MenuItem::with_id(app, "refresh", "立即刷新", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "设置…", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
-    let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&detail, &refresh, &settings, &sep, &quit])?;
+    let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&detail, &refresh, &settings, &sep, &quit_item])?;
 
     TrayIconBuilder::with_id("main")
         .icon(app.default_window_icon().unwrap().clone())
@@ -225,17 +248,10 @@ fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             // 菜单项写的是「打开」，就只负责打开：已经开着时置前，
             // 而不是把它关掉。
-            "detail" => open_window(app, DETAIL_WINDOW, "QuotaDock", 420.0, 520.0),
-            "settings" => open_window(app, SETTINGS_WINDOW, "QuotaDock 设置", 560.0, 460.0),
-            "refresh" => {
-                let handle = app.clone();
-                // 刷新会发网络请求，不能在 UI 线程做。
-                std::thread::spawn(move || {
-                    let _ = handle.state::<AppState>().refresh();
-                    update_tray(&handle);
-                });
-            }
-            "quit" => app.exit(0),
+            "detail" => show_detail(app),
+            "settings" => show_settings(app),
+            "refresh" => refresh_in_background(app),
+            "quit" => quit(app),
             _ => {}
         })
         .build(app)?;
@@ -262,6 +278,11 @@ fn refresh_icon_size<R: Runtime>(app: &AppHandle<R>) {
 /// 图标是**动态渲染**的：Windows 通知区域只能放图标，没有文字位（§5.1.1），
 /// 所以数字必须画进位图里。macOS 菜单栏支持文字，额外设置标题。
 fn update_tray<R: Runtime>(app: &AppHandle<R>) {
+    #[cfg(target_os = "windows")]
+    {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || taskbar::sync(&handle));
+    }
     let Some(tray) = app.tray_by_id("main") else {
         return;
     };
@@ -349,8 +370,25 @@ fn open_window<R: Runtime>(app: &AppHandle<R>, label: &str, title: &str, w: f64,
 ///
 /// 关窗留给窗口自己的关闭按钮（走 `destroy()` 而不是 `hide()`，
 /// 阶段 B.5 确立的约束，见 §8.3）。§5.2 要求的也是「点击后显示详情窗口」。
-fn show_detail<R: Runtime>(app: &AppHandle<R>) {
+pub(crate) fn show_detail<R: Runtime>(app: &AppHandle<R>) {
     open_window(app, DETAIL_WINDOW, "QuotaDock", 420.0, 520.0);
+}
+
+pub(crate) fn show_settings<R: Runtime>(app: &AppHandle<R>) {
+    open_window(app, SETTINGS_WINDOW, "QuotaDock 设置", 560.0, 460.0);
+}
+
+pub(crate) fn refresh_in_background<R: Runtime>(app: &AppHandle<R>) {
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let _ = handle.state::<AppState>().refresh();
+        update_tray(&handle);
+    });
+}
+
+pub(crate) fn quit<R: Runtime>(app: &AppHandle<R>) {
+    QUIT_REQUESTED.store(true, Ordering::Release);
+    app.exit(0);
 }
 
 /// 后台刷新循环。
@@ -406,6 +444,14 @@ fn guarded(tick: impl FnOnce(), on_panic: impl FnOnce()) {
     }
 }
 
+fn taskbar_refresh_policy(interval: Duration) -> schedule::RefreshPolicy {
+    schedule::RefreshPolicy {
+        interval,
+        idle_multiplier: 1,
+        ..Default::default()
+    }
+}
+
 /// 一轮调度。
 ///
 /// 拆出来只为让 [`spawn_refresh_loop`] 能整轮 `catch_unwind`。
@@ -425,10 +471,7 @@ fn refresh_tick<R: Runtime>(
 
     let mut any_due = false;
     for p in config.enabled() {
-        let policy = schedule::RefreshPolicy {
-            interval: config.refresh.interval(),
-            ..Default::default()
-        };
+        let policy = taskbar_refresh_policy(config.refresh.interval());
         let st = state_map.entry(p.id).or_default();
         if schedule::decide(schedule::Trigger::Scheduled, &policy, st, &cond, now)
             == schedule::Decision::Refresh
@@ -510,6 +553,49 @@ mod tests {
     }
 
     #[test]
+    fn 常驻任务栏严格按设置的十分钟到点刷新() {
+        let interval = Duration::from_secs(10 * 60);
+        let policy = taskbar_refresh_policy(interval);
+        let now = chrono::Utc::now();
+        let conditions = schedule::Conditions {
+            detail_visible: false,
+            ..Default::default()
+        };
+
+        assert_eq!(policy.effective_interval(false), interval);
+
+        let before_due = schedule::RefreshState {
+            last_attempt: Some(now - chrono::Duration::seconds(599)),
+            ..Default::default()
+        };
+        assert!(matches!(
+            schedule::decide(
+                schedule::Trigger::Scheduled,
+                &policy,
+                &before_due,
+                &conditions,
+                now
+            ),
+            schedule::Decision::Skip(schedule::SkipReason::NotDue { .. })
+        ));
+
+        let due = schedule::RefreshState {
+            last_attempt: Some(now - chrono::Duration::seconds(600)),
+            ..Default::default()
+        };
+        assert_eq!(
+            schedule::decide(
+                schedule::Trigger::Scheduled,
+                &policy,
+                &due,
+                &conditions,
+                now
+            ),
+            schedule::Decision::Refresh
+        );
+    }
+
+    #[test]
     fn 托盘软件图标是独立的透明圆角资源() {
         let icon = app_tray_icon();
         assert_eq!(icon.width(), APP_TRAY_ICON_SIZE);
@@ -518,5 +604,18 @@ mod tests {
         assert_eq!(icon.rgba()[3], 0, "左上角必须透明，才能在托盘看出圆角");
         let center = ((16 * 32 + 16) * 4 + 3) as usize;
         assert_eq!(icon.rgba()[center], 255, "图标中心必须完全不透明");
+    }
+
+    #[test]
+    fn 关闭最后一个设置窗口不会退出_只有显式退出才放行() {
+        assert!(should_prevent_exit(false));
+        assert!(!should_prevent_exit(true));
+    }
+
+    #[test]
+    fn 只有首次运行且没有启用厂商时自动打开设置() {
+        assert!(should_open_onboarding(true, false));
+        assert!(!should_open_onboarding(false, false));
+        assert!(!should_open_onboarding(true, true));
     }
 }

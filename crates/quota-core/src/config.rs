@@ -220,6 +220,9 @@ pub struct Appearance {
     /// 旧配置没有这个字段时保留原来的横向血条。
     #[serde(default)]
     pub taskbar_style: TaskbarStyle,
+    /// 是否把所有已启用厂商的信息合并到同一个任务栏悬浮提示中。
+    #[serde(default)]
+    pub merge_tooltips: bool,
 }
 
 /// 代理设置。
@@ -546,6 +549,13 @@ mod tests {
         let old = r#"{"schema_version":1,"appearance":{"theme":"dark","language":"zh"}}"#;
         let c: Config = serde_json::from_str(old).unwrap();
         assert_eq!(c.appearance.taskbar_style, TaskbarStyle::Bars);
+    }
+
+    #[test]
+    fn 旧配置默认保持厂商悬浮信息分开显示() {
+        let old = r#"{"schema_version":1,"appearance":{"theme":"dark","language":"zh"}}"#;
+        let c: Config = serde_json::from_str(old).unwrap();
+        assert!(!c.appearance.merge_tooltips);
     }
 
     #[test]
