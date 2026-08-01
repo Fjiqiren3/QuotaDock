@@ -1,10 +1,25 @@
-# QuotaDock
+<p align="center">
+  <img src="docs/assets/quotadock-icon.png" width="128" alt="QuotaDock 图标" />
+</p>
 
-> 把 AI 套餐额度放在任务栏里。
+<h1 align="center">QuotaDock</h1>
 
-QuotaDock 是一款 Windows 桌面工具：在任务栏常驻显示常用 AI 服务的套餐额度与账户余额，无需打开网页或终端即可查看。数据由你的电脑直接向服务商查询，凭据仅保存在 Windows 凭据管理器中。
+<p align="center">把 AI 套餐额度放在 Windows 任务栏里。</p>
 
-目前支持 **Kimi Code**、**DeepSeek** 和 **智谱 Coding Plan**。
+<p align="center">
+  <a href="https://github.com/xiaojian94xiaojian/QuotaDock/releases/latest">下载 Windows 版</a>
+  · <a href="#使用方法">使用方法</a>
+  · <a href="#本地构建">本地构建</a>
+  · <a href="LICENSE">Apache-2.0</a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?logo=windows&logoColor=white" alt="Windows 10 / 11" />
+  <img src="https://img.shields.io/badge/version-1.0.0-00A6A6" alt="版本 1.0.0" />
+  <img src="https://img.shields.io/badge/license-Apache--2.0-F69800" alt="Apache-2.0" />
+</p>
+
+QuotaDock 是一款 Windows 桌面工具：在任务栏常驻显示常用 AI 服务的套餐额度与账户余额，无需打开网页或终端即可查看。数据由你的电脑直接向服务商查询，凭据仅保存在 Windows 凭据管理器中。目前支持 **Kimi Code**、**DeepSeek** 和 **智谱 Coding Plan**。
 
 ## 预览
 
@@ -29,7 +44,7 @@ QuotaDock 是一款 Windows 桌面工具：在任务栏常驻显示常用 AI 服
 
 ## 使用方法
 
-1. 下载并运行 Windows 版 `QuotaDock-Windows-native-preview.exe`。
+1. 从 [Releases](https://github.com/xiaojian94xiaojian/QuotaDock/releases/latest) 下载并解压 `QuotaDock-1.0.0-Windows-x64.zip`，运行其中的 `QuotaDock.exe`。
 2. 第一次启动会打开“设置”；在“厂商”页勾选需要的服务并填写 API Key。
 3. 在“常规”页选择任务栏样式、刷新间隔和悬浮提示行为。
 4. 点击右下角“确定”关闭设置。额度条会固定在任务栏通知区域左侧。
