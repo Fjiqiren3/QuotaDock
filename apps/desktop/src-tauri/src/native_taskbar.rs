@@ -52,13 +52,13 @@ use windows::{
             },
             WindowsAndMessaging::{
                 AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-                GetCursorPos, RegisterClassExW, SendMessageW, SetForegroundWindow,
+                GetCursorPos, GetWindowRect, RegisterClassExW, SendMessageW, SetForegroundWindow,
                 SetWindowLongPtrW, SetWindowPos, TrackPopupMenu, UpdateLayeredWindow,
                 GWLP_HWNDPARENT, HWND_TOPMOST, MF_SEPARATOR, MF_STRING, SWP_NOACTIVATE,
-                SWP_SHOWWINDOW, TPM_RETURNCMD, TPM_RIGHTBUTTON, ULW_ALPHA, WINDOW_EX_STYLE,
-                WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONUP, WM_RBUTTONUP, WM_SETTINGCHANGE,
-                WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-                WS_POPUP,
+                SWP_SHOWWINDOW, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, ULW_ALPHA,
+                WINDOW_EX_STYLE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONUP, WM_RBUTTONUP,
+                WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+                WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -386,12 +386,15 @@ unsafe fn show_context_menu(hwnd: HWND) {
         AppendMenuW(menu, MF_STRING, 3, w!("退出"))?;
         let mut point = POINT::default();
         GetCursorPos(&mut point)?;
+        let mut strip_rect = RECT::default();
+        GetWindowRect(hwnd, &mut strip_rect)?;
+        let (menu_x, menu_y) = context_menu_anchor(point, strip_rect.top);
         let _ = SetForegroundWindow(hwnd);
         let command = TrackPopupMenu(
             menu,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-            point.x,
-            point.y,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN,
+            menu_x,
+            menu_y,
             None,
             hwnd,
             None,
@@ -407,6 +410,10 @@ unsafe fn show_context_menu(hwnd: HWND) {
     })();
     let _ = DestroyMenu(menu);
     let _ = result;
+}
+
+fn context_menu_anchor(cursor: POINT, strip_top: i32) -> (i32, i32) {
+    (cursor.x, strip_top)
 }
 
 fn font_size_for_dpi(dpi_scale: f32) -> f32 {
@@ -1118,6 +1125,14 @@ mod tests {
         assert_eq!(
             action_for_mouse(WM_RBUTTONUP, true),
             Some(TaskbarAction::ShowMenu)
+        );
+    }
+
+    #[test]
+    fn 右键菜单底边固定在额度条上方() {
+        assert_eq!(
+            context_menu_anchor(POINT { x: 1500, y: 1060 }, 1040),
+            (1500, 1040)
         );
     }
 
