@@ -8,8 +8,9 @@ use std::{
     mem::size_of,
     ptr::null_mut,
     sync::{
-        atomic::{AtomicIsize, Ordering},
-        LazyLock, Mutex,
+        atomic::{AtomicBool, AtomicIsize, Ordering},
+        mpsc::{self, Sender},
+        LazyLock, Mutex, OnceLock,
     },
 };
 
@@ -50,10 +51,14 @@ use windows::{
                 TTS_ALWAYSTIP, TTTOOLINFOW,
             },
             WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, RegisterClassExW, SendMessageW, SetWindowLongPtrW,
-                SetWindowPos, UpdateLayeredWindow, GWLP_HWNDPARENT, HWND_TOPMOST, SWP_NOACTIVATE,
-                SWP_SHOWWINDOW, ULW_ALPHA, WINDOW_EX_STYLE, WNDCLASSEXW, WS_EX_LAYERED,
-                WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
+                GetCursorPos, RegisterClassExW, SendMessageW, SetForegroundWindow,
+                SetWindowLongPtrW, SetWindowPos, TrackPopupMenu, UpdateLayeredWindow,
+                GWLP_HWNDPARENT, HWND_TOPMOST, MF_SEPARATOR, MF_STRING, SWP_NOACTIVATE,
+                SWP_SHOWWINDOW, TPM_RETURNCMD, TPM_RIGHTBUTTON, ULW_ALPHA, WINDOW_EX_STYLE,
+                WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONUP, WM_RBUTTONUP, WM_SETTINGCHANGE,
+                WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+                WS_POPUP,
             },
         },
     },
@@ -64,15 +69,44 @@ use crate::{state::AppState, taskbar};
 
 static HWND_VALUE: AtomicIsize = AtomicIsize::new(0);
 static TOOLTIP_VALUE: AtomicIsize = AtomicIsize::new(0);
+static HAS_ENABLED_PROVIDER: AtomicBool = AtomicBool::new(false);
+static ACTION_SENDER: OnceLock<Sender<TaskbarAction>> = OnceLock::new();
 static TOOLTIP_TEXTS: LazyLock<Mutex<[Vec<u16>; 3]>> =
     LazyLock::new(|| Mutex::new(Default::default()));
 const CLASS_NAME: windows::core::PCWSTR = w!("QuotaDock.NativeTaskbar");
 const TITLE: windows::core::PCWSTR = w!("QuotaDock Status");
 const HIT_TEST_ALPHA: f32 = 1.0 / 255.0;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TaskbarAction {
+    OpenDetail,
+    OpenSettings,
+    Refresh,
+    Quit,
+    Sync,
+    ShowMenu,
+}
+
 pub fn create<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    let (sender, receiver) = mpsc::channel();
+    let _ = ACTION_SENDER.set(sender);
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        while let Ok(action) = receiver.recv() {
+            let app = handle.clone();
+            let _ = handle.run_on_main_thread(move || match action {
+                TaskbarAction::OpenDetail => crate::show_detail(&app),
+                TaskbarAction::OpenSettings => crate::show_settings(&app),
+                TaskbarAction::Refresh => crate::refresh_in_background(&app),
+                TaskbarAction::Quit => crate::quit(&app),
+                TaskbarAction::Sync => crate::taskbar::sync(&app),
+                TaskbarAction::ShowMenu => {}
+            });
+        }
+    });
     let state = app.state::<AppState>();
     let config = state.config();
+    HAS_ENABLED_PROVIDER.store(config.enabled().next().is_some(), Ordering::Release);
     let snapshots = state.snapshots();
     let content_widths = provider_content_widths(config.appearance.taskbar_style, &snapshots)
         .unwrap_or_else(|_| taskbar::fallback_content_widths(config.appearance.taskbar_style));
@@ -127,6 +161,7 @@ pub fn sync<R: Runtime>(app: &AppHandle<R>) {
     let hwnd = HWND(value as *mut c_void);
     let state = app.state::<AppState>();
     let config = state.config();
+    HAS_ENABLED_PROVIDER.store(config.enabled().next().is_some(), Ordering::Release);
     let snapshots = state.snapshots();
     let content_widths = provider_content_widths(config.appearance.taskbar_style, &snapshots)
         .unwrap_or_else(|_| taskbar::fallback_content_widths(config.appearance.taskbar_style));
@@ -154,6 +189,7 @@ pub fn sync<R: Runtime>(app: &AppHandle<R>) {
             &snapshots,
             Some(content_widths),
             POINT { x, y },
+            taskbar::dpi_scale(app) as f32,
         );
         update_provider_tooltips(hwnd, height, &config, &snapshots, content_widths);
     }
@@ -310,7 +346,71 @@ unsafe extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if matches!(message, WM_DPICHANGED | WM_SETTINGCHANGE | WM_DISPLAYCHANGE) {
+        send_action(TaskbarAction::Sync);
+    }
+    if let Some(action) = action_for_mouse(message, HAS_ENABLED_PROVIDER.load(Ordering::Acquire)) {
+        if action == TaskbarAction::ShowMenu {
+            unsafe { show_context_menu(hwnd) };
+        } else {
+            send_action(action);
+        }
+        return LRESULT(0);
+    }
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+}
+
+fn action_for_mouse(message: u32, has_enabled_provider: bool) -> Option<TaskbarAction> {
+    match (message, has_enabled_provider) {
+        (WM_LBUTTONUP, false) | (WM_RBUTTONUP, false) => Some(TaskbarAction::OpenSettings),
+        (WM_LBUTTONUP, true) => Some(TaskbarAction::OpenDetail),
+        (WM_RBUTTONUP, true) => Some(TaskbarAction::ShowMenu),
+        _ => None,
+    }
+}
+
+fn send_action(action: TaskbarAction) {
+    if let Some(sender) = ACTION_SENDER.get() {
+        let _ = sender.send(action);
+    }
+}
+
+unsafe fn show_context_menu(hwnd: HWND) {
+    let Ok(menu) = CreatePopupMenu() else {
+        return;
+    };
+    let result = (|| -> WinResult<()> {
+        AppendMenuW(menu, MF_STRING, 1, w!("立即刷新"))?;
+        AppendMenuW(menu, MF_STRING, 2, w!("设置…"))?;
+        AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
+        AppendMenuW(menu, MF_STRING, 3, w!("退出"))?;
+        let mut point = POINT::default();
+        GetCursorPos(&mut point)?;
+        let _ = SetForegroundWindow(hwnd);
+        let command = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            point.x,
+            point.y,
+            None,
+            hwnd,
+            None,
+        )
+        .0;
+        match command {
+            1 => send_action(TaskbarAction::Refresh),
+            2 => send_action(TaskbarAction::OpenSettings),
+            3 => send_action(TaskbarAction::Quit),
+            _ => {}
+        }
+        Ok(())
+    })();
+    let _ = DestroyMenu(menu);
+    let _ = result;
+}
+
+fn font_size_for_dpi(dpi_scale: f32) -> f32 {
+    12.0 * dpi_scale.clamp(0.75, 4.0)
 }
 
 unsafe fn render(
@@ -321,6 +421,7 @@ unsafe fn render(
     snapshots: &[ProviderSnapshot],
     content_widths: Option<taskbar::ProviderContentWidths>,
     position: POINT,
+    dpi_scale: f32,
 ) -> WinResult<()> {
     let dc = unsafe { CreateCompatibleDC(None) };
     if dc.0.is_null() {
@@ -375,6 +476,7 @@ unsafe fn render(
             content_widths,
             width as f32,
             height as f32,
+            dpi_scale,
         )?;
 
         let source = POINT::default();
@@ -418,6 +520,7 @@ fn draw(
     content_widths: Option<taskbar::ProviderContentWidths>,
     width: f32,
     height: f32,
+    dpi_scale: f32,
 ) -> WinResult<()> {
     let dwrite: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
     let font = unsafe {
@@ -427,7 +530,7 @@ fn draw(
             DWRITE_FONT_WEIGHT_SEMI_BOLD,
             DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL,
-            12.0,
+            font_size_for_dpi(dpi_scale),
             w!("zh-CN"),
         )?
     };
@@ -450,7 +553,7 @@ fn draw(
             target,
             &font,
             &white,
-            "QuotaDock：请先在设置中启用厂商",
+            "QuotaDock：点击此处开始设置",
             8.0,
             0.0,
             width - 8.0,
@@ -992,6 +1095,31 @@ fn text(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 百分之一百五缩放时字体同步放大() {
+        assert_eq!(font_size_for_dpi(1.5), 18.0);
+    }
+
+    #[test]
+    fn 未配置时左右键都进入设置_配置后左右键各有用途() {
+        assert_eq!(
+            action_for_mouse(WM_LBUTTONUP, false),
+            Some(TaskbarAction::OpenSettings)
+        );
+        assert_eq!(
+            action_for_mouse(WM_RBUTTONUP, false),
+            Some(TaskbarAction::OpenSettings)
+        );
+        assert_eq!(
+            action_for_mouse(WM_LBUTTONUP, true),
+            Some(TaskbarAction::OpenDetail)
+        );
+        assert_eq!(
+            action_for_mouse(WM_RBUTTONUP, true),
+            Some(TaskbarAction::ShowMenu)
+        );
+    }
 
     const ICONS: [&[u8]; 3] = [
         include_bytes!("../icons/providers/kimi.bgra"),

@@ -297,14 +297,14 @@ pub(crate) fn physical_width<R: Runtime>(
     config: &Config,
     content_widths: Option<ProviderContentWidths>,
 ) -> i32 {
-    (width_for_content(config, content_widths) * scale_factor(app)) as i32
+    (width_for_content(config, content_widths) * taskbar_scale(app)) as i32
 }
 
 pub(crate) fn physical_height<R: Runtime>(app: &AppHandle<R>) -> i32 {
-    (HEIGHT * scale_factor(app)) as i32
+    (HEIGHT * taskbar_scale(app)) as i32
 }
 
-fn scale_factor<R: Runtime>(app: &AppHandle<R>) -> f64 {
+pub(crate) fn dpi_scale<R: Runtime>(app: &AppHandle<R>) -> f64 {
     app.primary_monitor()
         .ok()
         .flatten()
@@ -312,16 +312,38 @@ fn scale_factor<R: Runtime>(app: &AppHandle<R>) -> f64 {
         .unwrap_or(1.0)
 }
 
+fn layout_scale(dpi_scale: f64, taskbar_thickness: Option<i32>) -> f64 {
+    taskbar_thickness
+        .filter(|thickness| *thickness > 0)
+        .map(|thickness| f64::from(thickness) / HEIGHT)
+        .unwrap_or(dpi_scale)
+        .clamp(0.75, 4.0)
+}
+
+fn taskbar_scale<R: Runtime>(app: &AppHandle<R>) -> f64 {
+    layout_scale(dpi_scale(app), unsafe { taskbar_thickness() })
+}
+
+unsafe fn taskbar_thickness() -> Option<i32> {
+    let taskbar = FindWindowW(w!("Shell_TrayWnd"), None).ok()?;
+    let mut rect = RECT::default();
+    GetWindowRect(taskbar, &mut rect).ok()?;
+    let width = rect.right - rect.left;
+    let height = rect.bottom - rect.top;
+    Some(if width >= height { height } else { width })
+}
+
 fn apply_layout<R: Runtime>(window: &tauri::WebviewWindow<R>, width: f64) {
     let Ok(hwnd) = window.hwnd() else {
         return;
     };
-    let scale = window
+    let dpi_scale = window
         .primary_monitor()
         .ok()
         .flatten()
         .map(|monitor| monitor.scale_factor())
         .unwrap_or(1.0);
+    let scale = layout_scale(dpi_scale, unsafe { taskbar_thickness() });
     let physical_width = (width * scale) as i32;
     let physical_height = (HEIGHT * scale) as i32;
 
@@ -491,6 +513,12 @@ mod tests {
     fn 最大化窗口即使矩形覆盖任务栏也不按真全屏处理() {
         assert!(!should_treat_as_fullscreen(true, true));
         assert!(should_treat_as_fullscreen(true, false));
+    }
+
+    #[test]
+    fn 高分屏布局优先适配任务栏真实厚度() {
+        assert_eq!(layout_scale(1.5, Some(72)), 1.8);
+        assert_eq!(layout_scale(1.5, None), 1.5);
     }
 
     #[test]

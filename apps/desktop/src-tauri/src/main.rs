@@ -111,6 +111,7 @@ fn main() {
         ])
         .setup(|app| {
             let paths = resolve_paths(app.handle());
+            let first_run = !paths.config.exists();
 
             // 单实例锁（§6.1）。已有实例在跑时**静默退出**而不是报错——
             // 用户点了两次图标，期望是看到窗口，不是看到一个错误框。
@@ -140,6 +141,10 @@ fn main() {
             // 启动时先按「尚未刷新」画一次，避免托盘先显示默认图标再跳变。
             update_tray(app.handle());
             spawn_refresh_loop(app.handle().clone());
+            let has_enabled_provider = app.state::<AppState>().config().enabled().next().is_some();
+            if should_open_onboarding(first_run, has_enabled_provider) {
+                show_settings(app.handle());
+            }
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -151,6 +156,10 @@ fn main() {
                 }
             }
         });
+}
+
+fn should_open_onboarding(first_run: bool, has_enabled_provider: bool) -> bool {
+    first_run && !has_enabled_provider
 }
 
 /// 选择凭据后端。
@@ -213,8 +222,8 @@ fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let refresh = MenuItem::with_id(app, "refresh", "立即刷新", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "设置…", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
-    let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&detail, &refresh, &settings, &sep, &quit])?;
+    let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&detail, &refresh, &settings, &sep, &quit_item])?;
 
     TrayIconBuilder::with_id("main")
         .icon(app.default_window_icon().unwrap().clone())
@@ -238,20 +247,10 @@ fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             // 菜单项写的是「打开」，就只负责打开：已经开着时置前，
             // 而不是把它关掉。
-            "detail" => open_window(app, DETAIL_WINDOW, "QuotaDock", 420.0, 520.0),
-            "settings" => open_window(app, SETTINGS_WINDOW, "QuotaDock 设置", 560.0, 460.0),
-            "refresh" => {
-                let handle = app.clone();
-                // 刷新会发网络请求，不能在 UI 线程做。
-                std::thread::spawn(move || {
-                    let _ = handle.state::<AppState>().refresh();
-                    update_tray(&handle);
-                });
-            }
-            "quit" => {
-                QUIT_REQUESTED.store(true, Ordering::Release);
-                app.exit(0);
-            }
+            "detail" => show_detail(app),
+            "settings" => show_settings(app),
+            "refresh" => refresh_in_background(app),
+            "quit" => quit(app),
             _ => {}
         })
         .build(app)?;
@@ -370,8 +369,25 @@ fn open_window<R: Runtime>(app: &AppHandle<R>, label: &str, title: &str, w: f64,
 ///
 /// 关窗留给窗口自己的关闭按钮（走 `destroy()` 而不是 `hide()`，
 /// 阶段 B.5 确立的约束，见 §8.3）。§5.2 要求的也是「点击后显示详情窗口」。
-fn show_detail<R: Runtime>(app: &AppHandle<R>) {
+pub(crate) fn show_detail<R: Runtime>(app: &AppHandle<R>) {
     open_window(app, DETAIL_WINDOW, "QuotaDock", 420.0, 520.0);
+}
+
+pub(crate) fn show_settings<R: Runtime>(app: &AppHandle<R>) {
+    open_window(app, SETTINGS_WINDOW, "QuotaDock 设置", 560.0, 460.0);
+}
+
+pub(crate) fn refresh_in_background<R: Runtime>(app: &AppHandle<R>) {
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let _ = handle.state::<AppState>().refresh();
+        update_tray(&handle);
+    });
+}
+
+pub(crate) fn quit<R: Runtime>(app: &AppHandle<R>) {
+    QUIT_REQUESTED.store(true, Ordering::Release);
+    app.exit(0);
 }
 
 /// 后台刷新循环。
@@ -593,5 +609,12 @@ mod tests {
     fn 关闭最后一个设置窗口不会退出_只有显式退出才放行() {
         assert!(should_prevent_exit(false));
         assert!(!should_prevent_exit(true));
+    }
+
+    #[test]
+    fn 只有首次运行且没有启用厂商时自动打开设置() {
+        assert!(should_open_onboarding(true, false));
+        assert!(!should_open_onboarding(false, false));
+        assert!(!should_open_onboarding(true, true));
     }
 }
