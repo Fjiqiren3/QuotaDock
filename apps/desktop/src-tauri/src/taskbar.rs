@@ -103,15 +103,21 @@ pub fn create<R: Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<()> {
 }
 
 fn create_webview<R: Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<()> {
-    let width = width_for(&app.state::<AppState>().config());
+    let config = app.state::<AppState>().config();
+    let width = width_for(&config);
     let scale = app
         .primary_monitor()
         .ok()
         .flatten()
         .map(|monitor| monitor.scale_factor())
         .unwrap_or(1.0);
-    let initial_position =
-        unsafe { taskbar_position((width * scale) as i32, (HEIGHT * scale) as i32) };
+    let initial_position = unsafe {
+        taskbar_position(
+            (width * scale) as i32,
+            (HEIGHT * scale) as i32,
+            config.appearance.taskbar_on_left,
+        )
+    };
 
     let mut builder = WebviewWindowBuilder::new(
         app,
@@ -145,7 +151,7 @@ fn create_webview<R: Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<()> {
     let window = builder.build()?;
     // 拥有关系必须在原生窗口创建后立即建立；只依赖 page-load 回调时，
     // WebView2 命中缓存可能不会在验收窗口内及时触发回调。
-    apply_layout(&window, width);
+    apply_layout(&window, width, config.appearance.taskbar_on_left);
     spawn_z_order_guard(app.clone());
     Ok(())
 }
@@ -163,7 +169,12 @@ fn sync_webview<R: Runtime>(app: &tauri::AppHandle<R>) {
     let Some(window) = app.get_webview_window(WINDOW_LABEL) else {
         return;
     };
-    apply_layout(&window, width_for(&app.state::<AppState>().config()));
+    let config = app.state::<AppState>().config();
+    apply_layout(
+        &window,
+        width_for(&config),
+        config.appearance.taskbar_on_left,
+    );
 }
 
 fn width_for(config: &Config) -> f64 {
@@ -297,7 +308,9 @@ pub(crate) fn physical_width<R: Runtime>(
     config: &Config,
     content_widths: Option<ProviderContentWidths>,
 ) -> i32 {
-    (width_for_content(config, content_widths) * taskbar_scale(app)) as i32
+    // 向上取整：向下截断会让窗口比内容窄不到 1px，高分屏下表现为
+    // 最右/最左一列像素被裁（图标边缘被裁掉一点就是这么来的）。
+    (width_for_content(config, content_widths) * taskbar_scale(app)).ceil() as i32
 }
 
 pub(crate) fn physical_height<R: Runtime>(app: &AppHandle<R>) -> i32 {
@@ -333,7 +346,7 @@ unsafe fn taskbar_thickness() -> Option<i32> {
     Some(if width >= height { height } else { width })
 }
 
-fn apply_layout<R: Runtime>(window: &tauri::WebviewWindow<R>, width: f64) {
+fn apply_layout<R: Runtime>(window: &tauri::WebviewWindow<R>, width: f64, on_left: bool) {
     let Ok(hwnd) = window.hwnd() else {
         return;
     };
@@ -357,7 +370,7 @@ fn apply_layout<R: Runtime>(window: &tauri::WebviewWindow<R>, width: f64) {
             style | (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW).0 as isize,
         );
 
-        if let Some((taskbar, x, y)) = taskbar_position(physical_width, physical_height) {
+        if let Some((taskbar, x, y)) = taskbar_position(physical_width, physical_height, on_left) {
             // Owned top-level windows stay above their owner. This is the key
             // difference from merely using HWND_TOPMOST: clicking Explorer's
             // taskbar may reorder two unrelated topmost windows.
@@ -442,7 +455,29 @@ unsafe fn foreground_covers_taskbar(foreground: HWND) -> bool {
     should_treat_as_fullscreen(covers_taskbar, IsZoomed(foreground).as_bool())
 }
 
-pub(crate) unsafe fn taskbar_position(width: i32, height: i32) -> Option<(HWND, i32, i32)> {
+/// 贴靠左侧时的左缘间距（像素，未乘 DPI 缩放前的任务栏坐标系）。
+///
+/// 取自 TrafficMonitor 在 Windows 11 上的默认左侧间距：任务栏左端有
+/// 开始按钮与小组件区域，贴得太靠左会被盖住，160 是它实测避开后的值。
+const LEFT_MARGIN: i32 = 160;
+
+/// 横向任务栏时窗口左缘的 x 坐标。抽成纯函数便于测试（§4.5）。
+///
+/// `on_left` 开启时贴任务栏左侧（参考 TrafficMonitor 的左侧模式），
+/// 否则保持原有行为：停靠在托盘区左缘。
+fn horizontal_left(taskbar_left: i32, right_edge: i32, width: i32, on_left: bool) -> i32 {
+    if on_left {
+        taskbar_left + LEFT_MARGIN
+    } else {
+        (right_edge - width - GAP).max(taskbar_left)
+    }
+}
+
+pub(crate) unsafe fn taskbar_position(
+    width: i32,
+    height: i32,
+    on_left: bool,
+) -> Option<(HWND, i32, i32)> {
     let taskbar = FindWindowW(w!("Shell_TrayWnd"), None).ok()?;
     let mut taskbar_rect = RECT::default();
     GetWindowRect(taskbar, &mut taskbar_rect).ok()?;
@@ -461,9 +496,10 @@ pub(crate) unsafe fn taskbar_position(width: i32, height: i32) -> Option<(HWND, 
         } else {
             taskbar_rect.right
         };
+        // 纵向居中逻辑不受「显示在左侧」开关影响；开关只作用于横向任务栏。
         Some((
             taskbar,
-            (right_edge - width - GAP).max(taskbar_rect.left),
+            horizontal_left(taskbar_rect.left, right_edge, width, on_left),
             taskbar_rect.top + (taskbar_height - height).max(0) / 2,
         ))
     } else {
@@ -635,8 +671,21 @@ mod tests {
     }
 
     #[test]
-    fn 每个厂商拥有互不重叠的独立悬浮区域() {
-        let mut config = Config::default();
+    fn 左侧开关只改变横向任务栏的停靠位置() {
+        // 关闭时保持原行为：停靠托盘区左缘，且不得越过任务栏左缘。
+        assert_eq!(horizontal_left(0, 1900, 300, false), 1900 - 300 - GAP);
+        assert_eq!(horizontal_left(0, 100, 300, false), 0, "空间不足时夹到左缘");
+        // 开启时贴任务栏左侧，留出避开开始按钮/小组件区域的间距。
+        assert_eq!(horizontal_left(0, 1900, 300, true), LEFT_MARGIN);
+        assert_eq!(
+            horizontal_left(48, 1968, 300, true),
+            48 + LEFT_MARGIN,
+            "跟随任务栏实际左缘（多显示器时可能不是 0）"
+        );
+    }
+
+    #[test]
+    fn 每个厂商拥有互不重叠的独立悬浮区域() {        let mut config = Config::default();
         for provider in &mut config.providers {
             provider.enabled = true;
         }

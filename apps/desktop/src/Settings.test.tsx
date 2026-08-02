@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Settings } from "./Settings";
 
@@ -12,6 +12,12 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({ destroy: mocks.destroy }),
 }));
+
+// 不设 globals 时自动清理不可靠，显式 cleanup，避免上一个用例的 DOM
+// 残留让 getByRole 命中重复元素。
+afterEach(() => {
+  cleanup();
+});
 
 describe("设置确认", () => {
   beforeEach(() => {
@@ -28,6 +34,9 @@ describe("设置确认", () => {
           tray_display: "app_icon",
           taskbar_style: "bars",
           merge_tooltips: false,
+          show_reset_countdown: false,
+          today_spend: false,
+          taskbar_on_left: false,
           start_at_login: false,
           proxy_mode: "environment",
           recovered_backup: null,
@@ -62,6 +71,17 @@ describe("设置确认", () => {
 
     await waitFor(() => {
       expect(mocks.invoke).toHaveBeenCalledWith("set_merge_tooltips", { enabled: true });
+    });
+  });
+
+  it("可以切换任务栏窗口显示在左侧", async () => {
+    render(<Settings messages={{}} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "常规" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "任务栏窗口显示在左侧" }));
+
+    await waitFor(() => {
+      expect(mocks.invoke).toHaveBeenCalledWith("set_taskbar_on_left", { enabled: true });
     });
   });
 });

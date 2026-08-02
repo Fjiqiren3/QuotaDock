@@ -60,6 +60,8 @@ export function TaskbarStrip() {
             provider={provider.id}
             snapshot={snapshots.find((snapshot) => snapshot.provider === provider.id)}
             style={config?.taskbar_style ?? "bars"}
+            showResetCountdown={config?.show_reset_countdown ?? false}
+            todaySpendEnabled={config?.today_spend ?? false}
           />
         ))
       )}
@@ -71,29 +73,46 @@ function ProviderStrip({
   provider,
   snapshot,
   style,
+  showResetCountdown,
+  todaySpendEnabled,
 }: {
   provider: string;
   snapshot?: SnapshotView;
   style: ConfigView["taskbar_style"];
+  showResetCountdown: boolean;
+  todaySpendEnabled: boolean;
 }) {
   if (style === "rings") {
-    return <RingProviderStrip provider={provider} snapshot={snapshot} />;
+    return (
+      <RingProviderStrip
+        provider={provider}
+        snapshot={snapshot}
+        showResetCountdown={showResetCountdown}
+        todaySpendEnabled={todaySpendEnabled}
+      />
+    );
   }
 
   return (
     <section
       className={`taskbar-provider taskbar-provider-${provider}`}
-      title={providerTooltip(provider, snapshot)}
+      title={providerTooltip(provider, snapshot, todaySpendEnabled)}
       aria-label={SHORT_NAMES[provider] ?? provider}
     >
       <img className="taskbar-provider-icon" src={ICONS[provider]} alt="" />
       <div className="taskbar-provider-values">
         {provider === "deepseek" ? (
-          <BalanceLine snapshot={snapshot} />
+          <BalanceLine snapshot={snapshot} todaySpendEnabled={todaySpendEnabled} />
         ) : (
           <>
-            <QuotaLine label="5h" quota={quotaFor(snapshot, 18_000)} />
-            <QuotaLine label="7d" quota={quotaFor(snapshot, 604_800)} />
+            <QuotaLine
+              label={quotaLabel(quotaFor(snapshot, 18_000), "5h", showResetCountdown)}
+              quota={quotaFor(snapshot, 18_000)}
+            />
+            <QuotaLine
+              label={quotaLabel(quotaFor(snapshot, 604_800), "7d", showResetCountdown)}
+              quota={quotaFor(snapshot, 604_800)}
+            />
           </>
         )}
       </div>
@@ -104,9 +123,13 @@ function ProviderStrip({
 function RingProviderStrip({
   provider,
   snapshot,
+  showResetCountdown,
+  todaySpendEnabled,
 }: {
   provider: string;
   snapshot?: SnapshotView;
+  showResetCountdown: boolean;
+  todaySpendEnabled: boolean;
 }) {
   const fiveHour = quotaFor(snapshot, 18_000);
   const sevenDay = quotaFor(snapshot, 604_800);
@@ -114,7 +137,7 @@ function RingProviderStrip({
   return (
     <section
       className={`taskbar-provider taskbar-provider-${provider}`}
-      title={providerTooltip(provider, snapshot)}
+      title={providerTooltip(provider, snapshot, todaySpendEnabled)}
       aria-label={SHORT_NAMES[provider] ?? provider}
     >
       <div className={`taskbar-ring-icon${provider === "deepseek" ? " is-balance" : ""}`}>
@@ -128,11 +151,17 @@ function RingProviderStrip({
       </div>
       <div className="taskbar-provider-values">
         {provider === "deepseek" ? (
-          <BalanceLine snapshot={snapshot} />
+          <BalanceLine snapshot={snapshot} todaySpendEnabled={todaySpendEnabled} />
         ) : (
           <>
-            <RingQuotaLine label="5h" quota={fiveHour} />
-            <RingQuotaLine label="7d" quota={sevenDay} />
+            <RingQuotaLine
+              label={quotaLabel(fiveHour, "5h", showResetCountdown)}
+              quota={fiveHour}
+            />
+            <RingQuotaLine
+              label={quotaLabel(sevenDay, "7d", showResetCountdown)}
+              quota={sevenDay}
+            />
           </>
         )}
       </div>
@@ -209,14 +238,26 @@ export function usageColor(value: number) {
   return "#5cc8ff";
 }
 
-function BalanceLine({ snapshot }: { snapshot?: SnapshotView }) {
+function BalanceLine({
+  snapshot,
+  todaySpendEnabled,
+}: {
+  snapshot?: SnapshotView;
+  todaySpendEnabled: boolean;
+}) {
   const balance = snapshot?.balances[0];
   const amount = balance?.items.find((item) => item.kind === "Total")?.amount;
+  const spend = todaySpendEnabled ? snapshot?.today_spend : null;
   return (
     <>
       <div className="taskbar-balance-title">余额</div>
       <div className="taskbar-balance-value">
-        {amount ? `${currencySymbol(balance.currency)}${amount}` : "--"}
+        {amount
+          ? spend
+            ? // 消耗/余额样式（如 ¥1.53/¥80.06）；消耗字符串已由后端去尾零。
+              `${currencySymbol(balance.currency)}${spend}/${currencySymbol(balance.currency)}${amount}`
+            : `${currencySymbol(balance.currency)}${amount}`
+          : "--"}
       </div>
     </>
   );
@@ -228,13 +269,39 @@ function quotaFor(snapshot: SnapshotView | undefined, seconds: number) {
   );
 }
 
+/**
+ * 窗口标签：开启倒计时且 reset_at 可用时显示「剩余时间/周期」（如 `4.2h/5h`），
+ * 否则回退静态标签。与 quota-core 的 countdown.rs 是同款规则，两边输出
+ * 必须逐字一致。
+ */
+export function quotaLabel(
+  quota: QuotaView | undefined,
+  fallback: string,
+  showResetCountdown: boolean,
+): string {
+  if (!showResetCountdown || !quota?.reset_at) return fallback;
+  const remaining = (new Date(quota.reset_at).getTime() - Date.now()) / 1000;
+  if (remaining <= 0) return fallback;
+  const suffix =
+    quota.window_secs >= 86_400
+      ? `${Math.floor(quota.window_secs / 86_400)}d`
+      : `${Math.floor(quota.window_secs / 3_600)}h`;
+  if (remaining >= 86_400) return `${Math.floor(remaining / 86_400)}d/${suffix}`;
+  if (remaining >= 3_600) return `${(remaining / 3_600).toFixed(1)}h/${suffix}`;
+  return `${Math.floor(remaining / 60)}min/${suffix}`;
+}
+
 function currencySymbol(currency: string) {
   if (currency === "CNY") return "¥";
   if (currency === "USD") return "$";
   return `${currency} `;
 }
 
-function providerTooltip(provider: string, snapshot?: SnapshotView) {
+function providerTooltip(
+  provider: string,
+  snapshot?: SnapshotView,
+  todaySpendEnabled = false,
+) {
   const lines = [SHORT_NAMES[provider] ?? provider];
   if (!snapshot) return `${lines[0]}\n尚无额度数据`;
   if (snapshot.error) return `${lines[0]}\n额度查询失败`;
@@ -248,6 +315,11 @@ function providerTooltip(provider: string, snapshot?: SnapshotView) {
   for (const balance of snapshot.balances) {
     const amount = balance.items.find((item) => item.kind === "Total")?.amount;
     if (amount) lines.push(`余额：${currencySymbol(balance.currency)}${amount}`);
+  }
+  const spend = todaySpendEnabled ? snapshot.today_spend : null;
+  if (spend) {
+    const symbol = snapshot.balances[0] ? currencySymbol(snapshot.balances[0].currency) : "";
+    lines.push(`今日消耗：${symbol}${spend}`);
   }
   return lines.join("\n");
 }

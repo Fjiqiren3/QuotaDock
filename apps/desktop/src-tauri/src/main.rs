@@ -103,6 +103,9 @@ fn main() {
             commands::set_tray_display,
             commands::set_taskbar_style,
             commands::set_merge_tooltips,
+            commands::set_show_reset_countdown,
+            commands::set_today_spend,
+            commands::set_taskbar_on_left,
             commands::get_autostart,
             commands::set_autostart,
             commands::set_secret,
@@ -192,6 +195,7 @@ fn resolve_paths<R: Runtime>(app: &AppHandle<R>) -> Paths {
         cache: data_dir.join("cache.json"),
         lock: data_dir.join("instance.lock"),
         log: data_dir.join("quotadock.log"),
+        spend: data_dir.join("spend.json"),
     }
 }
 

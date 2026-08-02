@@ -349,6 +349,54 @@ function General({
       </div>
 
       <div className="field">
+        <span className="label">额度标签</span>
+        <label>
+          <input
+            type="checkbox"
+            checked={config.show_reset_countdown}
+            onChange={async (e) => {
+              await api.setShowResetCountdown(e.target.checked);
+              onChanged();
+            }}
+          />
+          额度标签显示刷新倒计时
+        </label>
+        <span className="hint">开启后，5h/7d 标签变为距额度刷新的剩余时间</span>
+      </div>
+
+      <div className="field">
+        <span className="label">DeepSeek</span>
+        <label>
+          <input
+            type="checkbox"
+            checked={config.today_spend}
+            onChange={async (e) => {
+              await api.setTodaySpend(e.target.checked);
+              onChanged();
+            }}
+          />
+          DeepSeek 显示今日消耗
+        </label>
+        <span className="hint">按余额差分本地累计，跨天自动清零</span>
+      </div>
+
+      <div className="field">
+        <span className="label">窗口位置</span>
+        <label>
+          <input
+            type="checkbox"
+            checked={config.taskbar_on_left}
+            onChange={async (e) => {
+              await api.setTaskbarOnLeft(e.target.checked);
+              onChanged();
+            }}
+          />
+          任务栏窗口显示在左侧
+        </label>
+        <span className="hint">开启后显示在任务栏左侧，关闭时停靠在托盘区旁边</span>
+      </div>
+
+      <div className="field">
         <span className="label">开机启动</span>
         <label>
           <input

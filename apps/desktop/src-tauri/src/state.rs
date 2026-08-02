@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 use quota_core::log::{Level, LogEvent, LogWriter};
-use quota_core::{storage, Cache, Config, Loaded, ProviderId, ProviderSnapshot, Site};
+use quota_core::{storage, Cache, Config, Loaded, ProviderId, ProviderSnapshot, Site, SpendTracker};
 use quota_providers::{
     http::HttpFetcher,
     refresh::{self, SecretSource},
@@ -32,6 +32,8 @@ pub struct Paths {
     pub cache: PathBuf,
     pub lock: PathBuf,
     pub log: PathBuf,
+    /// DeepSeek 今日消耗的本地累计（余额差分，见 quota-core 的 spend.rs）。
+    pub spend: PathBuf,
 }
 
 /// 日志上限：单文件 1 MB，保留 3 份。
@@ -54,6 +56,8 @@ struct Inner {
     cache: Cache,
     /// 最近一次刷新的结果，按配置顺序。
     snapshots: Vec<ProviderSnapshot>,
+    /// DeepSeek 今日消耗的余额差分累计。
+    spend: SpendTracker,
     /// 配置文件损坏时的备份路径，供界面提示用户。
     config_recovered: Option<PathBuf>,
 }
@@ -65,11 +69,14 @@ impl AppState {
 
         let (cache, _) = storage::load_or_default::<Cache>(&paths.cache);
 
+        let (spend, _) = storage::load_or_default::<SpendTracker>(&paths.spend);
+
         Self {
             inner: Mutex::new(Inner {
                 config,
                 cache,
                 snapshots: Vec::new(),
+                spend,
                 config_recovered: match loaded {
                     Loaded::Recovered { backup } => Some(backup),
                     _ => None,
@@ -133,6 +140,7 @@ impl AppState {
                 cache: dir.join("cache.json"),
                 lock: dir.join("app.lock"),
                 log: dir.join("app.log"),
+                spend: dir.join("spend.json"),
             },
             Box::new(MemoryStore::new()),
         )
@@ -167,6 +175,11 @@ impl AppState {
 
     pub fn config_recovered(&self) -> Option<PathBuf> {
         self.lock().config_recovered.clone()
+    }
+
+    /// DeepSeek 当日累计消耗。还没有任何余额记录时为 `None`。
+    pub fn today_spend(&self) -> Option<quota_core::Decimal> {
+        self.lock().spend.today_spent()
     }
 
     /// 写入配置并落盘。
@@ -234,9 +247,35 @@ impl AppState {
         let snapshots = refresh::refresh_enabled(&config, &fetcher, &secrets, Some(&cache));
 
         let cache_path = self.paths.cache.clone();
+        let spend_path = self.paths.spend.clone();
         let mut inner = self.lock();
         for s in &snapshots {
             inner.cache.store(s);
+        }
+        // DeepSeek 没有用量接口，「今日消耗」靠余额差分本地累计（spend.rs）。
+        // 只有刷新成功且拿到 Total 余额时才记一笔；失败与缺失都跳过，
+        // 不能把一次失败的读取当成「余额没变」或「余额归零」。
+        let mut spend_changed = false;
+        for s in &snapshots {
+            if s.provider_id != ProviderId::DeepSeek
+                || !matches!(s.status, quota_core::SnapshotStatus::Ok)
+            {
+                continue;
+            }
+            if let Some(total) = s
+                .balances
+                .first()
+                .and_then(|b| b.item(quota_core::BalanceKind::Total))
+            {
+                inner
+                    .spend
+                    .record(total.amount, chrono::Local::now().date_naive());
+                spend_changed = true;
+            }
+        }
+        if spend_changed {
+            // 与缓存同口径：写失败不影响本次结果，下次刷新还会重写。
+            let _ = storage::save(&spend_path, &inner.spend);
         }
         inner.snapshots.clone_from(&snapshots);
         // 缓存写失败不影响本次结果——下次还能重写。

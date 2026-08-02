@@ -43,6 +43,8 @@ export interface SnapshotView {
   status: "ok" | "stale" | "failed";
   quotas: QuotaView[];
   balances: BalanceView[];
+  /** DeepSeek 当日累计消耗（十进制字符串，去尾零）。仅功能开启且有记录时存在。 */
+  today_spend?: string | null;
   error?: ErrorView;
 }
 
@@ -67,6 +69,10 @@ export interface ConfigView {
   tray_display: TrayDisplay;
   taskbar_style: TaskbarStyle;
   merge_tooltips: boolean;
+  show_reset_countdown: boolean;
+  today_spend: boolean;
+  /** 任务栏额度条显示在任务栏左侧（横向任务栏有效）。 */
+  taskbar_on_left: boolean;
   start_at_login: boolean;
   proxy_mode: string;
   /** 非空表示配置文件曾损坏、已恢复默认值，备份留在这个路径。 */
@@ -89,6 +95,12 @@ export const api = {
     invoke<void>("set_taskbar_style", { style }),
   setMergeTooltips: (enabled: boolean) =>
     invoke<void>("set_merge_tooltips", { enabled }),
+  setShowResetCountdown: (enabled: boolean) =>
+    invoke<void>("set_show_reset_countdown", { enabled }),
+  setTodaySpend: (enabled: boolean) =>
+    invoke<void>("set_today_spend", { enabled }),
+  setTaskbarOnLeft: (enabled: boolean) =>
+    invoke<void>("set_taskbar_on_left", { enabled }),
 
   /** 保存并**立即验证**。返回本次验证的结果，供界面当场显示。 */
   setSecret: (id: string, site: string, secret: string) =>

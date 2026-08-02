@@ -35,6 +35,10 @@ pub struct SnapshotView {
     pub status: String,
     pub quotas: Vec<QuotaView>,
     pub balances: Vec<BalanceView>,
+    /// DeepSeek 当日累计消耗（十进制字符串，理由同 `BalanceItemView::amount`）。
+    /// 仅 DeepSeek 且有记录时存在；`null` 时前端回退到纯余额显示。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub today_spend: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<ErrorView>,
 }
@@ -96,6 +100,9 @@ pub struct ConfigView {
     /// `bars` 或 `rings`，见 [`quota_core::TaskbarStyle`]。
     pub taskbar_style: String,
     pub merge_tooltips: bool,
+    pub show_reset_countdown: bool,
+    pub today_spend: bool,
+    pub taskbar_on_left: bool,
     pub start_at_login: bool,
     pub proxy_mode: String,
     /// 配置文件曾损坏并已恢复默认值时，这里是备份路径，供界面提示用户。
@@ -160,6 +167,9 @@ fn to_view(s: &ProviderSnapshot) -> SnapshotView {
         provider: provider_key(s.provider_id),
         site: site_key(s.site),
         status: status.to_owned(),
+        // 由命令层在拿到 AppState 后填充（见 get_snapshots / refresh_now）；
+        // to_view 保持纯函数，不碰状态。
+        today_spend: None,
         quotas: s
             .quotas
             .iter()
@@ -208,7 +218,23 @@ fn should_refresh_after_provider_change(was_enabled: bool, enabled: bool) -> boo
 
 #[tauri::command]
 pub fn get_snapshots(state: State<'_, AppState>) -> Vec<SnapshotView> {
-    state.snapshots().iter().map(to_view).collect()
+    let mut views: Vec<_> = state.snapshots().iter().map(to_view).collect();
+    fill_today_spend(&state, &mut views);
+    views
+}
+
+/// 给 DeepSeek 视图补上今日消耗。仅在该功能开启且有记录时填充；
+/// 未开启时前端连字段都看不到，也就无从误显示。
+fn fill_today_spend(state: &AppState, views: &mut [SnapshotView]) {
+    if !state.config().appearance.today_spend {
+        return;
+    }
+    let Some(spend) = state.today_spend() else {
+        return;
+    };
+    for view in views.iter_mut().filter(|v| v.provider == "deepseek") {
+        view.today_spend = Some(spend.normalize().to_string());
+    }
 }
 
 #[tauri::command]
@@ -218,7 +244,9 @@ pub fn refresh_now(
 ) -> Result<Vec<SnapshotView>, String> {
     let snapshots = state.refresh()?;
     crate::update_tray(&app);
-    Ok(snapshots.iter().map(to_view).collect())
+    let mut views: Vec<_> = snapshots.iter().map(to_view).collect();
+    fill_today_spend(&state, &mut views);
+    Ok(views)
 }
 
 #[tauri::command]
@@ -244,6 +272,9 @@ pub fn get_config(state: State<'_, AppState>) -> ConfigView {
         tray_display: c.appearance.tray.as_str().to_owned(),
         taskbar_style: c.appearance.taskbar_style.as_str().to_owned(),
         merge_tooltips: c.appearance.merge_tooltips,
+        show_reset_countdown: c.appearance.show_reset_countdown,
+        today_spend: c.appearance.today_spend,
+        taskbar_on_left: c.appearance.taskbar_on_left,
         start_at_login: c.start_at_login,
         proxy_mode: match c.network.proxy {
             quota_core::config::ProxyMode::Environment => "environment",
@@ -373,6 +404,49 @@ pub fn set_merge_tooltips(
     let mut c = state.config();
     c.appearance.merge_tooltips = enabled;
     state.set_config(c)?;
+    #[cfg(target_os = "windows")]
+    crate::taskbar::sync(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_show_reset_countdown(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    let mut c = state.config();
+    c.appearance.show_reset_countdown = enabled;
+    state.set_config(c)?;
+    #[cfg(target_os = "windows")]
+    crate::taskbar::sync(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_today_spend(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    let mut c = state.config();
+    c.appearance.today_spend = enabled;
+    state.set_config(c)?;
+    #[cfg(target_os = "windows")]
+    crate::taskbar::sync(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_taskbar_on_left(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    let mut c = state.config();
+    c.appearance.taskbar_on_left = enabled;
+    state.set_config(c)?;
+    // sync 内部会重算位置并走 SetWindowPos，切换立即生效。
     #[cfg(target_os = "windows")]
     crate::taskbar::sync(&app);
     Ok(())

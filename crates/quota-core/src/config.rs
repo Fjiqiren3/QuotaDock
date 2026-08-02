@@ -223,6 +223,15 @@ pub struct Appearance {
     /// 是否把所有已启用厂商的信息合并到同一个任务栏悬浮提示中。
     #[serde(default)]
     pub merge_tooltips: bool,
+    /// 额度标签显示距刷新的剩余时间（如 `4.2h/5h`）而不是静态的 `5h`/`7d`。
+    #[serde(default)]
+    pub show_reset_countdown: bool,
+    /// DeepSeek 列显示今日消耗（余额差分本地累计）。
+    #[serde(default)]
+    pub today_spend: bool,
+    /// 任务栏额度条显示在任务栏左侧而不是托盘区旁边（横向任务栏有效）。
+    #[serde(default)]
+    pub taskbar_on_left: bool,
 }
 
 /// 代理设置。
@@ -556,6 +565,21 @@ mod tests {
         let old = r#"{"schema_version":1,"appearance":{"theme":"dark","language":"zh"}}"#;
         let c: Config = serde_json::from_str(old).unwrap();
         assert!(!c.appearance.merge_tooltips);
+    }
+
+    #[test]
+    fn 旧配置默认关闭刷新倒计时与今日消耗() {
+        let old = r#"{"schema_version":1,"appearance":{"theme":"dark","language":"zh"}}"#;
+        let c: Config = serde_json::from_str(old).unwrap();
+        assert!(!c.appearance.show_reset_countdown);
+        assert!(!c.appearance.today_spend);
+    }
+
+    #[test]
+    fn 旧配置默认任务栏窗口停靠托盘区而不是左侧() {
+        let old = r#"{"schema_version":1,"appearance":{"theme":"dark","language":"zh"}}"#;
+        let c: Config = serde_json::from_str(old).unwrap();
+        assert!(!c.appearance.taskbar_on_left);
     }
 
     #[test]

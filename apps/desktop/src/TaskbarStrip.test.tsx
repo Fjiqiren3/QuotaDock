@@ -16,6 +16,9 @@ let config: ConfigView = {
   tray_display: "percent",
   taskbar_style: "bars",
   merge_tooltips: false,
+  show_reset_countdown: false,
+  today_spend: false,
+  taskbar_on_left: false,
   start_at_login: false,
   proxy_mode: "system",
   recovered_backup: null,
@@ -62,11 +65,12 @@ vi.mock("./api", async () => {
   };
 });
 
-const { TaskbarStrip, usageColor } = await import("./TaskbarStrip");
+const { TaskbarStrip, usageColor, quotaLabel } = await import("./TaskbarStrip");
 
 afterEach(() => {
   cleanup();
-  config = { ...config, taskbar_style: "bars" };
+  config = { ...config, taskbar_style: "bars", show_reset_countdown: false, today_spend: false };
+  delete snapshots[1]!.today_spend;
 });
 
 it("固定栏只显示已启用厂商，并显示已使用比例与余额", async () => {
@@ -99,4 +103,43 @@ it("环形样式用双层额度环，且不渲染旧血条", async () => {
   expect(kimi.textContent).toContain("5h:37%");
   expect(kimi.textContent).toContain("7d:73%");
   expect(kimi.querySelector(".taskbar-bar")).toBeNull();
+});
+
+it("倒计时标签与后端 countdown.rs 同款规则", () => {
+  const quota = (secs: number, reset: string | null) => ({
+    window_secs: secs,
+    window_confirmed: true,
+    used_percent: 10,
+    reset_at: reset,
+  });
+  const future = (ms: number) => new Date(Date.now() + ms).toISOString();
+
+  expect(quotaLabel(quota(604_800, future(6.5 * 86_400_000)), "7d", true)).toBe("6d/7d");
+  expect(quotaLabel(quota(18_000, future(4.2 * 3_600_000)), "5h", true)).toBe("4.2h/5h");
+  expect(quotaLabel(quota(604_800, future(20.2 * 3_600_000)), "7d", true)).toBe("20.2h/7d");
+  expect(quotaLabel(quota(18_000, future(45.5 * 60_000)), "5h", true)).toBe("45min/5h");
+  // 缺失、过期、未开启都回退静态标签。
+  expect(quotaLabel(quota(18_000, null), "5h", true)).toBe("5h");
+  expect(quotaLabel(quota(18_000, future(-1_000)), "5h", true)).toBe("5h");
+  expect(quotaLabel(quota(18_000, future(4.2 * 3_600_000)), "5h", false)).toBe("5h");
+});
+
+it("开启今日消耗后 DeepSeek 显示消耗/余额样式，tooltip 追加一行", async () => {
+  config = { ...config, today_spend: true };
+  snapshots[1]!.today_spend = "1.53";
+  render(<TaskbarStrip />);
+
+  const deepseek = await screen.findByLabelText("DeepSeek");
+  expect(deepseek.textContent).toContain("¥1.53/¥18.84");
+  expect(deepseek.title).toContain("今日消耗：¥1.53");
+});
+
+it("未开启今日消耗时保持纯余额显示", async () => {
+  snapshots[1]!.today_spend = "1.53";
+  render(<TaskbarStrip />);
+
+  const deepseek = await screen.findByLabelText("DeepSeek");
+  expect(deepseek.textContent).toContain("¥18.84");
+  expect(deepseek.textContent).not.toContain("1.53");
+  expect(deepseek.title).not.toContain("今日消耗");
 });

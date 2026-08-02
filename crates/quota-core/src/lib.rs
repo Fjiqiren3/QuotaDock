@@ -13,6 +13,7 @@
 
 pub mod cache;
 pub mod config;
+pub mod countdown;
 pub mod diagnostics;
 pub mod error;
 pub mod i18n;
@@ -20,6 +21,7 @@ pub mod instance;
 pub mod log;
 pub mod model;
 pub mod schedule;
+pub mod spend;
 pub mod storage;
 pub mod summary;
 
@@ -35,5 +37,8 @@ pub use model::{
     QuotaUnit, Site, SnapshotStatus, Window,
 };
 pub use schedule::{Conditions, Decision, RefreshPolicy, RefreshState, SkipReason, Trigger};
+pub use spend::SpendTracker;
+// 金额类型的唯一来源：应用层不应另引 rust_decimal 造成版本漂移。
+pub use rust_decimal::Decimal;
 pub use storage::{load_or_default, save, Loaded, StorageError};
 pub use summary::{summarize, Summary, SummaryState};
